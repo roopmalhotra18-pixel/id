@@ -11,18 +11,34 @@ import {
   FormFieldsConfig,
   PlatformPublicStatus,
   PlatformSettings,
+  RestoreBackupSummary,
   SchoolBatch,
   StudentRecord,
+  SubscriptionPlanId,
+  SubscriptionRequestRecord,
+  SubscriptionRequestStatus,
+  SubscriptionStatus,
   SupportCategory,
   SupportSource,
   SupportTicket,
   SupportTicketStatus,
+  UserBackupPayload,
   UserRole,
   UserStatus,
 } from '../types';
+import { initCloudSync, scheduleCloudSync } from './cloudSync';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_FILE = path.resolve(DATA_DIR, 'cardcraft.db');
+const envDbUrl = (process.env.DATABASE_URL || '').trim();
+const envDataDir = (process.env.DATA_DIR || '').trim();
+const fileDbPath = envDbUrl.startsWith('file:')
+  ? path.resolve(envDbUrl.slice(5) || path.resolve(process.cwd(), 'data', 'cardcraft.db'))
+  : '';
+const DATA_DIR = fileDbPath
+  ? path.dirname(fileDbPath)
+  : envDataDir
+    ? path.resolve(envDataDir)
+    : path.resolve(process.cwd(), 'data');
+const DB_FILE = fileDbPath || path.resolve(DATA_DIR, 'cardcraft.db');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -31,6 +47,10 @@ if (!fs.existsSync(DATA_DIR)) {
 export const sqlite = new DatabaseSync(DB_FILE);
 sqlite.exec('PRAGMA journal_mode = WAL;');
 sqlite.exec('PRAGMA foreign_keys = ON;');
+
+export async function initDatabasePersistence(): Promise<void> {
+  await initCloudSync(sqlite);
+}
 
 sqlite.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -42,9 +62,26 @@ sqlite.exec(`
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'user',
     status TEXT NOT NULL DEFAULT 'active',
+    plan_id TEXT NOT NULL DEFAULT 'free',
+    plan_status TEXT NOT NULL DEFAULT 'active',
+    plan_expires_at TEXT NOT NULL DEFAULT '',
+    last_backup_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS subscription_requests (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    requested_plan TEXT NOT NULL,
+    amount_inr INTEGER NOT NULL,
+    payment_reference TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_sub_requests_user_id ON subscription_requests(user_id);
 
   CREATE TABLE IF NOT EXISTS sessions (
     sid TEXT PRIMARY KEY,
@@ -132,6 +169,22 @@ sqlite.exec(`
   CREATE INDEX IF NOT EXISTS idx_support_user_id ON support_tickets(user_id);
 `);
 
+// Safe schema migration for pre-existing users tables
+const userColumns = sqlite.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+const userColNames = new Set(userColumns.map((c) => c.name));
+if (!userColNames.has('plan_id')) {
+  sqlite.exec("ALTER TABLE users ADD COLUMN plan_id TEXT NOT NULL DEFAULT 'free'");
+}
+if (!userColNames.has('plan_status')) {
+  sqlite.exec("ALTER TABLE users ADD COLUMN plan_status TEXT NOT NULL DEFAULT 'active'");
+}
+if (!userColNames.has('plan_expires_at')) {
+  sqlite.exec("ALTER TABLE users ADD COLUMN plan_expires_at TEXT NOT NULL DEFAULT ''");
+}
+if (!userColNames.has('last_backup_at')) {
+  sqlite.exec("ALTER TABLE users ADD COLUMN last_backup_at TEXT NOT NULL DEFAULT ''");
+}
+
 function initDefaultSettings(): void {
   const defaults: Record<string, string> = {
     allowPublicSignup: 'true',
@@ -158,6 +211,16 @@ export function safeEqualHex(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function normalizePlanId(raw: unknown): SubscriptionPlanId {
+  if (raw === 'monthly' || raw === 'yearly') return raw;
+  return 'free';
+}
+
+function normalizePlanStatus(raw: unknown): SubscriptionStatus {
+  if (raw === 'pending_upgrade' || raw === 'expired') return raw;
+  return 'active';
+}
+
 function mapUserRow(row: Record<string, unknown>): AuthUser {
   return {
     id: String(row.id),
@@ -166,6 +229,10 @@ function mapUserRow(row: Record<string, unknown>): AuthUser {
     businessName: String(row.business_name),
     role: (row.role === 'super_admin' ? 'super_admin' : 'user') as UserRole,
     status: (row.status === 'suspended' ? 'suspended' : 'active') as UserStatus,
+    planId: normalizePlanId(row.plan_id),
+    planStatus: normalizePlanStatus(row.plan_status),
+    planExpiresAt: String(row.plan_expires_at || ''),
+    lastBackupAt: String(row.last_backup_at || ''),
     createdAt: String(row.created_at),
   };
 }
@@ -195,6 +262,7 @@ export function updatePlatformSettings(patch: Partial<PlatformSettings>): Platfo
   if (typeof patch.platformNotice === 'string') {
     upsert.run('platformNotice', patch.platformNotice.trim().slice(0, 240));
   }
+  scheduleCloudSync();
   return getPlatformSettings();
 }
 
@@ -207,11 +275,19 @@ export function hasSuperAdminAccount(): boolean {
   return Boolean(row);
 }
 
+export function hasUserAccounts(): boolean {
+  const row = sqlite
+    .prepare('SELECT id FROM users LIMIT 1')
+    .get() as { id: string } | undefined;
+  return Boolean(row);
+}
+
 export function getPublicPlatformStatus(): PlatformPublicStatus {
   const settings = getPlatformSettings();
   return {
     allowPublicSignup: settings.allowPublicSignup,
     hasSuperAdmin: hasSuperAdminAccount(),
+    hasUsers: hasUserAccounts(),
     supportPhone: settings.supportPhone,
     platformNotice: settings.platformNotice,
   };
@@ -296,6 +372,7 @@ export function createUserAccount(input: {
       );
   }
 
+  scheduleCloudSync();
   return getUserById(id)!;
 }
 
@@ -310,6 +387,7 @@ export function ensureEnvSuperAdmin(email: string, password: string): AuthUser {
         "UPDATE users SET role = 'super_admin', status = 'active', password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?"
       )
       .run(salt, hash, now, existing.id);
+    scheduleCloudSync();
     return getUserById(existing.id)!;
   }
   return createUserAccount({
@@ -328,6 +406,7 @@ export function createSessionRecord(userId: string, ttlMs: number): { sid: strin
   sqlite
     .prepare('INSERT INTO sessions (sid, user_id, expires_at, revoked_at, created_at) VALUES (?, ?, ?, NULL, ?)')
     .run(sid, userId, expiresAt, new Date().toISOString());
+  scheduleCloudSync();
   return { sid, expiresAt };
 }
 
@@ -347,6 +426,7 @@ export function revokeSession(sid: string): void {
   sqlite
     .prepare('UPDATE sessions SET revoked_at = ? WHERE sid = ?')
     .run(new Date().toISOString(), sid);
+  scheduleCloudSync();
 }
 
 // --- Tenant-Scoped Helpers (Row-Level Security Enforced via Mandatory user_id Scoping) ---
@@ -415,6 +495,7 @@ export function forTenant(userId: string) {
           now,
           now
         );
+      scheduleCloudSync();
       return this.getCustomer(id)!;
     },
     updateCustomer(id: string, input: Omit<CustomerRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>): CustomerRecord | null {
@@ -438,12 +519,14 @@ export function forTenant(userId: string) {
           userId
         );
       if (info.changes === 0) return null;
+      scheduleCloudSync();
       return this.getCustomer(id);
     },
     deleteCustomer(id: string): boolean {
       const info = sqlite
         .prepare('DELETE FROM customers WHERE id = ? AND user_id = ?')
         .run(id, userId);
+      if (info.changes > 0) scheduleCloudSync();
       return info.changes > 0;
     },
 
@@ -574,6 +657,7 @@ export function forTenant(userId: string) {
           now,
           now
         );
+      scheduleCloudSync();
       return this.getBatch(id)!;
     },
     updateBatch(batchId: string, next: SchoolBatch): SchoolBatch | null {
@@ -597,12 +681,14 @@ export function forTenant(userId: string) {
           userId
         );
       if (info.changes === 0) return null;
+      scheduleCloudSync();
       return this.getBatch(batchId);
     },
     deleteBatch(batchId: string): boolean {
       const info = sqlite
         .prepare('DELETE FROM school_batches WHERE id = ? AND user_id = ?')
         .run(batchId, userId);
+      if (info.changes > 0) scheduleCloudSync();
       return info.changes > 0;
     },
     addBatchStudent(batchId: string, data: Omit<StudentRecord, 'id' | 'updatedAt'>): StudentRecord | null {
@@ -635,6 +721,7 @@ export function forTenant(userId: string) {
       sqlite
         .prepare('UPDATE school_batches SET updated_at = ? WHERE id = ? AND user_id = ?')
         .run(now, batchId, userId);
+      scheduleCloudSync();
       return { id, ...data, updatedAt: now };
     },
     updateBatchStudent(batchId: string, studentId: string, data: Omit<StudentRecord, 'id' | 'updatedAt'>): StudentRecord | null {
@@ -666,12 +753,14 @@ export function forTenant(userId: string) {
       sqlite
         .prepare('UPDATE school_batches SET updated_at = ? WHERE id = ? AND user_id = ?')
         .run(now, batchId, userId);
+      scheduleCloudSync();
       return { id: studentId, ...data, updatedAt: now };
     },
     deleteBatchStudent(batchId: string, studentId: string): boolean {
       const info = sqlite
         .prepare('DELETE FROM batch_students WHERE id = ? AND batch_id = ? AND user_id = ?')
         .run(studentId, batchId, userId);
+      if (info.changes > 0) scheduleCloudSync();
       return info.changes > 0;
     },
 
@@ -701,14 +790,289 @@ export function forTenant(userId: string) {
       const updated = sqlite
         .prepare('SELECT * FROM support_tickets WHERE id = ? AND user_id = ? LIMIT 1')
         .get(ticketId, userId) as Record<string, unknown>;
+      scheduleCloudSync();
       return mapTicketRow(updated);
     },
     deleteSupportTicket(ticketId: string): boolean {
       const info = sqlite
         .prepare('DELETE FROM support_tickets WHERE id = ? AND user_id = ?')
         .run(ticketId, userId);
+      if (info.changes > 0) scheduleCloudSync();
       return info.changes > 0;
     },
+
+    // 7. USER-SCOPED SUBSCRIPTION REQUESTS & PLAN ACTIVATION
+    listSubscriptionRequests(): SubscriptionRequestRecord[] {
+      const rows = sqlite
+        .prepare(
+          `SELECT sr.*, u.email AS user_email, u.full_name AS user_name, u.business_name
+           FROM subscription_requests sr
+           JOIN users u ON u.id = sr.user_id
+           WHERE sr.user_id = ?
+           ORDER BY sr.created_at DESC`
+        )
+        .all(userId) as Record<string, unknown>[];
+      return rows.map(mapSubscriptionRequestRow);
+    },
+    createSubscriptionRequest(input: {
+      requestedPlan: SubscriptionPlanId;
+      amountInr: number;
+      paymentReference: string;
+      notes: string;
+    }): SubscriptionRequestRecord {
+      const id = `sub_${crypto.randomBytes(6).toString('hex')}`;
+      const now = new Date().toISOString();
+      sqlite
+        .prepare(
+          `INSERT INTO subscription_requests (id, user_id, requested_plan, amount_inr, payment_reference, notes, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+        )
+        .run(
+          id,
+          userId,
+          input.requestedPlan,
+          input.amountInr,
+          input.paymentReference,
+          input.notes,
+          now,
+          now
+        );
+      sqlite
+        .prepare("UPDATE users SET plan_status = 'pending_upgrade', updated_at = ? WHERE id = ?")
+        .run(now, userId);
+      const row = sqlite
+        .prepare(
+          `SELECT sr.*, u.email AS user_email, u.full_name AS user_name, u.business_name
+           FROM subscription_requests sr
+           JOIN users u ON u.id = sr.user_id
+           WHERE sr.id = ? AND sr.user_id = ? LIMIT 1`
+        )
+        .get(id, userId) as Record<string, unknown>;
+      scheduleCloudSync();
+      return mapSubscriptionRequestRow(row);
+    },
+    activatePlanDirectly(planId: SubscriptionPlanId, durationDays?: number): AuthUser {
+      const now = new Date();
+      let expiresAt = '';
+      if (planId === 'monthly') {
+        const d = new Date(now.getTime() + (durationDays || 30) * 86400000);
+        expiresAt = d.toISOString();
+      } else if (planId === 'yearly') {
+        const d = new Date(now.getTime() + (durationDays || 365) * 86400000);
+        expiresAt = d.toISOString();
+      }
+      sqlite
+        .prepare(
+          "UPDATE users SET plan_id = ?, plan_status = 'active', plan_expires_at = ?, updated_at = ? WHERE id = ?"
+        )
+        .run(planId, expiresAt, now.toISOString(), userId);
+      scheduleCloudSync();
+      return getUserById(userId)!;
+    },
+
+    // 8. USER-SCOPED BACKUP & RESTORE
+    exportBackup(user: AuthUser): { payload: UserBackupPayload; lastBackupAt: string } {
+      const now = new Date().toISOString();
+      const customers = this.listCustomers().map(({ userId: _uid, ...rest }) => rest);
+      const batches = this.listBatches();
+      sqlite
+        .prepare('UPDATE users SET last_backup_at = ?, updated_at = ? WHERE id = ?')
+        .run(now, now, userId);
+      scheduleCloudSync();
+      return {
+        lastBackupAt: now,
+        payload: {
+          version: 1,
+          app: 'CardCraft Studio',
+          exportedAt: now,
+          user: {
+            fullName: user.fullName,
+            businessName: user.businessName,
+            email: user.email,
+            planId: user.planId,
+          },
+          customers,
+          batches,
+        },
+      };
+    },
+
+    restoreBackup(input: {
+      mode: 'merge' | 'replace';
+      customers: Omit<CustomerRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>[];
+      batches: Array<{
+        schoolName: string;
+        batchName: string;
+        academicYear: string;
+        formPaused: boolean;
+        teacherInstructions: string;
+        formFields: FormFieldsConfig;
+        template: CardTemplateConfig;
+        students: Omit<StudentRecord, 'id' | 'updatedAt'>[];
+      }>;
+    }): RestoreBackupSummary {
+      const now = new Date().toISOString();
+      let customersRestored = 0;
+      let batchesRestored = 0;
+      let studentsRestored = 0;
+
+      sqlite.exec('BEGIN IMMEDIATE;');
+      try {
+        if (input.mode === 'replace') {
+          sqlite.prepare('DELETE FROM batch_students WHERE user_id = ?').run(userId);
+          sqlite.prepare('DELETE FROM school_batches WHERE user_id = ?').run(userId);
+          sqlite.prepare('DELETE FROM customers WHERE user_id = ?').run(userId);
+        }
+
+        const existingCustomers =
+          input.mode === 'merge' ? this.listCustomers() : ([] as CustomerRecord[]);
+
+        const insertCustomerStmt = sqlite.prepare(
+          `INSERT INTO customers (id, user_id, full_name, email, phone, company, address, notes, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        const updateCustomerStmt = sqlite.prepare(
+          `UPDATE customers
+           SET full_name = ?, email = ?, phone = ?, company = ?, address = ?, notes = ?, status = ?, updated_at = ?
+           WHERE id = ? AND user_id = ?`
+        );
+
+        for (const c of input.customers) {
+          const match = existingCustomers.find(
+            (ex) =>
+              (c.email && ex.email && ex.email.toLowerCase() === c.email.toLowerCase()) ||
+              (ex.fullName.toLowerCase() === c.fullName.toLowerCase() &&
+                ex.phone === c.phone)
+          );
+          if (match) {
+            updateCustomerStmt.run(
+              c.fullName,
+              c.email,
+              c.phone,
+              c.company,
+              c.address,
+              c.notes,
+              c.status,
+              now,
+              match.id,
+              userId
+            );
+          } else {
+            const cusId = `cus_${crypto.randomBytes(6).toString('hex')}`;
+            insertCustomerStmt.run(
+              cusId,
+              userId,
+              c.fullName,
+              c.email,
+              c.phone,
+              c.company,
+              c.address,
+              c.notes,
+              c.status,
+              now,
+              now
+            );
+          }
+          customersRestored++;
+        }
+
+        const insertBatchStmt = sqlite.prepare(
+          `INSERT INTO school_batches (id, user_id, school_name, batch_name, academic_year, share_token, form_paused, teacher_instructions, form_fields_json, template_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        const insertStudentStmt = sqlite.prepare(
+          `INSERT INTO batch_students (id, batch_id, user_id, full_name, class_name, roll_number, father_name, mother_name, dob, blood_group, phone, address, photo_url, submitted_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+
+        for (const b of input.batches) {
+          const batchId = `batch_${crypto.randomBytes(6).toString('hex')}`;
+          const slug = b.schoolName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 20);
+          // Always regenerate a fresh, unique Teacher Intake Portal token under this user
+          const shareToken = `${slug || 'school'}-${crypto.randomBytes(5).toString('hex')}`;
+          insertBatchStmt.run(
+            batchId,
+            userId,
+            b.schoolName,
+            b.batchName,
+            b.academicYear,
+            shareToken,
+            b.formPaused ? 1 : 0,
+            b.teacherInstructions,
+            JSON.stringify(b.formFields),
+            JSON.stringify(b.template),
+            now,
+            now
+          );
+          batchesRestored++;
+
+          for (const s of b.students) {
+            const stuId = `stu_${crypto.randomBytes(6).toString('hex')}`;
+            insertStudentStmt.run(
+              stuId,
+              batchId,
+              userId,
+              s.fullName,
+              s.className,
+              s.rollNumber,
+              s.fatherName,
+              s.motherName,
+              s.dob,
+              s.bloodGroup,
+              s.phone,
+              s.address,
+              s.photoUrl,
+              s.submittedBy,
+              now
+            );
+            studentsRestored++;
+          }
+        }
+
+        sqlite
+          .prepare('UPDATE users SET last_backup_at = ?, updated_at = ? WHERE id = ?')
+          .run(now, now, userId);
+        sqlite.exec('COMMIT;');
+      } catch (err) {
+        sqlite.exec('ROLLBACK;');
+        throw err;
+      }
+
+      scheduleCloudSync();
+      return {
+        mode: input.mode,
+        batchesRestored,
+        studentsRestored,
+        customersRestored,
+        lastBackupAt: now,
+        batches: this.listBatches(),
+        customers: this.listCustomers(),
+      };
+    },
+  };
+}
+
+function mapSubscriptionRequestRow(r: Record<string, unknown>): SubscriptionRequestRecord {
+  const statusRaw = String(r.status || 'pending');
+  const status: SubscriptionRequestStatus =
+    statusRaw === 'approved' || statusRaw === 'rejected' ? statusRaw : 'pending';
+  return {
+    id: String(r.id),
+    userId: String(r.user_id),
+    userEmail: String(r.user_email || ''),
+    userName: String(r.user_name || ''),
+    businessName: String(r.business_name || ''),
+    requestedPlan: normalizePlanId(r.requested_plan),
+    amountInr: Number(r.amount_inr || 0),
+    paymentReference: String(r.payment_reference || ''),
+    notes: String(r.notes || ''),
+    status,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
   };
 }
 
@@ -775,6 +1139,7 @@ export function createSupportTicketRecord(input: {
   const row = sqlite
     .prepare('SELECT * FROM support_tickets WHERE id = ? LIMIT 1')
     .get(id) as Record<string, unknown>;
+  scheduleCloudSync();
   return mapTicketRow(row);
 }
 
@@ -808,6 +1173,7 @@ export const adminDb = {
         .prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
         .run(new Date().toISOString(), targetUserId);
     }
+    scheduleCloudSync();
     return getUserById(targetUserId);
   },
   deleteUser(targetUserId: string): boolean {
@@ -816,6 +1182,7 @@ export const adminDb = {
     const info = sqlite
       .prepare("DELETE FROM users WHERE id = ? AND role != 'super_admin'")
       .run(targetUserId);
+    if (info.changes > 0) scheduleCloudSync();
     return info.changes > 0;
   },
   listAllSupportTickets(): SupportTicket[] {
@@ -841,10 +1208,83 @@ export const adminDb = {
     const updated = sqlite
       .prepare('SELECT * FROM support_tickets WHERE id = ? LIMIT 1')
       .get(ticketId) as Record<string, unknown>;
+    scheduleCloudSync();
     return mapTicketRow(updated);
   },
   deleteSupportTicket(ticketId: string): boolean {
     const info = sqlite.prepare('DELETE FROM support_tickets WHERE id = ?').run(ticketId);
+    if (info.changes > 0) scheduleCloudSync();
     return info.changes > 0;
+  },
+  updateUserPlan(targetUserId: string, planId: SubscriptionPlanId): AuthUser | null {
+    const target = getUserById(targetUserId);
+    if (!target || target.role === 'super_admin') return null;
+    const now = new Date();
+    let expiresAt = '';
+    if (planId === 'monthly') {
+      expiresAt = new Date(now.getTime() + 30 * 86400000).toISOString();
+    } else if (planId === 'yearly') {
+      expiresAt = new Date(now.getTime() + 365 * 86400000).toISOString();
+    }
+    sqlite
+      .prepare(
+        "UPDATE users SET plan_id = ?, plan_status = 'active', plan_expires_at = ?, updated_at = ? WHERE id = ?"
+      )
+      .run(planId, expiresAt, now.toISOString(), targetUserId);
+    scheduleCloudSync();
+    return getUserById(targetUserId);
+  },
+  listAllSubscriptionRequests(): SubscriptionRequestRecord[] {
+    const rows = sqlite
+      .prepare(
+        `SELECT sr.*, u.email AS user_email, u.full_name AS user_name, u.business_name
+         FROM subscription_requests sr
+         JOIN users u ON u.id = sr.user_id
+         ORDER BY sr.created_at DESC LIMIT 200`
+      )
+      .all() as Record<string, unknown>[];
+    return rows.map(mapSubscriptionRequestRow);
+  },
+  resolveSubscriptionRequest(
+    requestId: string,
+    action: 'approve' | 'reject'
+  ): { request: SubscriptionRequestRecord; user: AuthUser | null } | null {
+    const existing = sqlite
+      .prepare(
+        `SELECT sr.*, u.email AS user_email, u.full_name AS user_name, u.business_name
+         FROM subscription_requests sr
+         JOIN users u ON u.id = sr.user_id
+         WHERE sr.id = ? LIMIT 1`
+      )
+      .get(requestId) as Record<string, unknown> | undefined;
+    if (!existing) return null;
+    const now = new Date();
+    const nextStatus: SubscriptionRequestStatus = action === 'approve' ? 'approved' : 'rejected';
+    sqlite
+      .prepare('UPDATE subscription_requests SET status = ?, updated_at = ? WHERE id = ?')
+      .run(nextStatus, now.toISOString(), requestId);
+
+    const reqUserId = String(existing.user_id);
+    const requestedPlan = normalizePlanId(existing.requested_plan);
+    let updatedUser: AuthUser | null = getUserById(reqUserId);
+    if (action === 'approve') {
+      updatedUser = this.updateUserPlan(reqUserId, requestedPlan);
+    } else {
+      sqlite
+        .prepare("UPDATE users SET plan_status = 'active', updated_at = ? WHERE id = ?")
+        .run(now.toISOString(), reqUserId);
+      updatedUser = getUserById(reqUserId);
+    }
+
+    const refreshed = sqlite
+      .prepare(
+        `SELECT sr.*, u.email AS user_email, u.full_name AS user_name, u.business_name
+         FROM subscription_requests sr
+         JOIN users u ON u.id = sr.user_id
+         WHERE sr.id = ? LIMIT 1`
+      )
+      .get(requestId) as Record<string, unknown>;
+    scheduleCloudSync();
+    return { request: mapSubscriptionRequestRow(refreshed), user: updatedUser };
   },
 };

@@ -1,23 +1,40 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  DatabaseBackup,
   FileDown,
   FileJson,
   FileSpreadsheet,
   FolderArchive,
+  Phone,
+  RotateCcw,
+  ShieldCheck,
   Upload,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
-import { SchoolBatch, StudentRecord } from '../types';
+import {
+  CustomerRecord,
+  RestoreBackupSummary,
+  SchoolBatch,
+  UserBackupPayload,
+} from '../types';
 
 interface ImportWorkspaceProps {
   batch: SchoolBatch;
+  allBatches: SchoolBatch[];
+  customers: CustomerRecord[];
+  lastBackupAt?: string;
+  supportPhone: string;
   authHeaders: Record<string, string>;
   onBatchUpdated: (updated: SchoolBatch) => void;
+  onBackupRestored: (summary: RestoreBackupSummary) => void;
+  onDownloadFullBackup: () => Promise<void>;
+  backupBusy?: boolean;
   onSessionExpired: () => void;
   onExportCsv: () => void;
+  onExportCustomersCsv: () => void;
 }
 
 interface ParsedStudentRow {
@@ -32,6 +49,16 @@ interface ParsedStudentRow {
   address: string;
   photoUrl?: string;
   submittedBy?: string;
+}
+
+interface ParsedBackupPreview {
+  fileName: string;
+  exportedAt: string;
+  sourceEmail: string;
+  batchesCount: number;
+  studentsCount: number;
+  customersCount: number;
+  payload: UserBackupPayload | Record<string, unknown>;
 }
 
 function normalizeHeaderKey(raw: string): string {
@@ -97,18 +124,49 @@ async function compressZipImageBlob(blob: Blob): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.84);
 }
 
+function formatDateTime(iso?: string): string {
+  if (!iso) return 'Not backed up yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Not backed up yet';
+  return d.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
   batch,
+  allBatches,
+  customers,
+  lastBackupAt,
+  supportPhone,
   authHeaders,
   onBatchUpdated,
+  onBackupRestored,
+  onDownloadFullBackup,
+  backupBusy = false,
   onSessionExpired,
   onExportCsv,
+  onExportCustomersCsv,
 }) => {
   const [stagedRows, setStagedRows] = useState<ParsedStudentRow[]>([]);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
   const [busy, setBusy] = useState(false);
+
+  const [restorePreview, setRestorePreview] = useState<ParsedBackupPreview | null>(null);
+  const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
+  const [restoring, setRestoring] = useState(false);
+  const [restoreSummary, setRestoreSummary] = useState<RestoreBackupSummary | null>(null);
+
+  const totalStudentsCount = useMemo(
+    () => allBatches.reduce((sum, b) => sum + b.students.length, 0),
+    [allBatches]
+  );
 
   const downloadExcelTemplate = () => {
     const ws = XLSX.utils.json_to_sheet([
@@ -120,7 +178,7 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
         'Mother Name': 'Meera Malhotra',
         DOB: '2010-08-14',
         'Blood Group': 'O+',
-        Phone: '+1 (415) 602-8814',
+        Phone: '+91 98765 43210',
         Address: '42 Crescent Maple Road',
       },
     ]);
@@ -164,7 +222,11 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const rawList = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.students) ? parsed.students : [];
+      const rawList = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.students)
+          ? parsed.students
+          : [];
       const mapped = rawList
         .map((r: Record<string, unknown>) => mapRawRowToStudent(r))
         .filter((r: ParsedStudentRow | null): r is ParsedStudentRow => r !== null);
@@ -268,6 +330,109 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
     }
   };
 
+  const handleBackupFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setStatusMsg(null);
+    setRestoreSummary(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error('Backup file must be a valid JSON object.');
+      }
+
+      // Support full user backup OR single-batch backup JSON cleanly
+      let batchesArr: unknown[] = [];
+      let customersArr: unknown[] = [];
+      if (Array.isArray(parsed.batches) || Array.isArray(parsed.customers)) {
+        batchesArr = Array.isArray(parsed.batches) ? parsed.batches : [];
+        customersArr = Array.isArray(parsed.customers) ? parsed.customers : [];
+      } else if (typeof parsed.schoolName === 'string' && Array.isArray(parsed.students)) {
+        batchesArr = [parsed];
+      } else {
+        throw new Error(
+          'Unrecognized backup structure. Upload a CardCraft Studio full backup (.json) or batch backup file.'
+        );
+      }
+
+      if (batchesArr.length === 0 && customersArr.length === 0) {
+        throw new Error('Backup file contains 0 batches and 0 customers.');
+      }
+
+      const studentsCount = batchesArr.reduce<number>((sum, b) => {
+        if (b && typeof b === 'object' && Array.isArray((b as { students?: unknown[] }).students)) {
+          return sum + (b as { students: unknown[] }).students.length;
+        }
+        return sum;
+      }, 0);
+
+      const userMeta =
+        parsed.user && typeof parsed.user === 'object'
+          ? (parsed.user as Record<string, unknown>)
+          : {};
+
+      setRestorePreview({
+        fileName: file.name,
+        exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : '',
+        sourceEmail: typeof userMeta.email === 'string' ? userMeta.email : '',
+        batchesCount: batchesArr.length,
+        studentsCount,
+        customersCount: customersArr.length,
+        payload: {
+          customers: customersArr,
+          batches: batchesArr,
+        },
+      });
+    } catch (err) {
+      setRestorePreview(null);
+      setStatusMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to parse backup JSON file.',
+      });
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!restorePreview) return;
+    setRestoring(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/studio/backup/restore', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          mode: restoreMode,
+          backup: restorePreview.payload,
+        }),
+      });
+      if (res.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Backup restore failed.');
+      }
+      const summary = data as RestoreBackupSummary;
+      setRestoreSummary(summary);
+      setRestorePreview(null);
+      onBackupRestored(summary);
+      setStatusMsg({
+        type: 'success',
+        text: `Restored ${summary.batchesRestored} batches, ${summary.studentsRestored} students, and ${summary.customersRestored} customers with fresh Teacher Intake links.`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Backup restore failed.',
+      });
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   const downloadBatchJsonBackup = () => {
     const blob = new Blob([JSON.stringify(batch, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -286,11 +451,11 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold text-slate-900 font-display">
-              Import &amp; Batch Data — {batch.schoolName}
+              Import, Export &amp; Backup — {batch.schoolName}
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Bring in school spreadsheets, teacher JSON backups, or bulk portrait ZIPs matched by
-              ID / Roll Number.
+              Download full private workspace backups, export Excel-ready CSV spreadsheets, or
+              import rosters and portrait photos.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -301,7 +466,16 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
               className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-40"
             >
               <FileDown className="w-3.5 h-3.5 text-blue-700" />
-              Export Roster CSV
+              Export Students (CSV)
+            </button>
+            <button
+              type="button"
+              onClick={onExportCustomersCsv}
+              disabled={customers.length === 0}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-40"
+            >
+              <FileDown className="w-3.5 h-3.5 text-blue-700" />
+              Export Customers (CSV)
             </button>
             <button
               type="button"
@@ -330,6 +504,234 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
             <span>{statusMsg.text}</span>
           </div>
         )}
+
+        {/* Full Workspace Backup & Restore Card */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-blue-700 text-xs font-semibold uppercase tracking-wider">
+                <ShieldCheck className="w-4 h-4" />
+                Private Account Backup &amp; Recovery
+              </div>
+              <h2 className="text-base font-bold text-slate-900 font-display">
+                Full Workspace Backup &amp; Restore (.json)
+              </h2>
+              <p className="text-xs text-slate-500 max-w-2xl">
+                Exports your private customers, all school batches, student records, portrait
+                photos, and ID card templates into a timestamped backup file scoped to your
+                account.
+              </p>
+            </div>
+
+            <div className="text-right text-xs">
+              <div className="text-slate-500">Last Backup</div>
+              <div className="font-semibold text-slate-900 tabular-nums mt-0.5">
+                {formatDateTime(lastBackupAt)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] font-medium text-slate-500">School Batches</div>
+              <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                {allBatches.length}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] font-medium text-slate-500">Student Records</div>
+              <div className="text-lg font-bold text-blue-700 tabular-nums mt-0.5">
+                {totalStudentsCount}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] font-medium text-slate-500">Customers</div>
+              <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                {customers.length}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[11px] font-medium text-slate-500">Recovery Helpline</div>
+              <a
+                href={`tel:${supportPhone}`}
+                className="text-sm font-bold font-mono text-blue-700 hover:underline inline-flex items-center gap-1 mt-1"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                {supportPhone}
+              </a>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Download Full Backup */}
+            <div className="rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-3 bg-slate-50/50">
+              <div>
+                <div className="flex items-center gap-2 text-slate-900 font-semibold text-sm font-display">
+                  <DatabaseBackup className="w-4 h-4 text-blue-700" />
+                  Export Full Account Backup
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Saves `cardcraft-backup-YYYY-MM-DD.json` with all your customers, batches,
+                  students, photos, and card designs.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={onDownloadFullBackup}
+                className="w-full h-9 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                {backupBusy ? 'Preparing Backup...' : 'Download Full Backup (.json)'}
+              </button>
+            </div>
+
+            {/* Restore From Backup */}
+            <div className="rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-3 bg-slate-50/50">
+              <div>
+                <div className="flex items-center gap-2 text-slate-900 font-semibold text-sm font-display">
+                  <RotateCcw className="w-4 h-4 text-blue-700" />
+                  Restore from Backup (.json)
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Upload a saved `.json` backup to merge with existing records or replace your
+                  workspace, regenerating valid Teacher Intake links.
+                </p>
+              </div>
+              <label className="cursor-pointer w-full h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors">
+                <Upload className="w-3.5 h-3.5" />
+                Restore from Backup (.json)
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  disabled={restoring}
+                  onChange={handleBackupFileSelected}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Restore Preview & Mode Confirmation */}
+          {restorePreview && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 font-display">
+                    Ready to Restore: {restorePreview.fileName}
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                    Contains {restorePreview.batchesCount} batches · {restorePreview.studentsCount}{' '}
+                    students · {restorePreview.customersCount} customers
+                    {restorePreview.exportedAt
+                      ? ` · Exported ${formatDateTime(restorePreview.exportedAt)}`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRestorePreview(null)}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label
+                  className={`cursor-pointer rounded-xl border p-3 flex items-start gap-2.5 bg-white transition-colors ${
+                    restoreMode === 'merge'
+                      ? 'border-blue-600 ring-1 ring-blue-600'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="restoreMode"
+                    value="merge"
+                    checked={restoreMode === 'merge'}
+                    onChange={() => setRestoreMode('merge')}
+                    className="mt-0.5 accent-blue-700"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      Merge with existing records
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Keeps current batches &amp; customers and adds restored batches with fresh
+                      Teacher Intake links.
+                    </div>
+                  </div>
+                </label>
+
+                <label
+                  className={`cursor-pointer rounded-xl border p-3 flex items-start gap-2.5 bg-white transition-colors ${
+                    restoreMode === 'replace'
+                      ? 'border-blue-600 ring-1 ring-blue-600'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="restoreMode"
+                    value="replace"
+                    checked={restoreMode === 'replace'}
+                    onChange={() => setRestoreMode('replace')}
+                    className="mt-0.5 accent-blue-700"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      Replace current user records
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Replaces only your current workspace records with this backup without touching
+                      any other user.
+                    </div>
+                  </div>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={restoring}
+                  onClick={() => setRestorePreview(null)}
+                  className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={restoring}
+                  onClick={handleConfirmRestore}
+                  className="h-9 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {restoring ? 'Restoring Workspace...' : 'Confirm & Restore Data'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Post-Restore Summary */}
+          {restoreSummary && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
+              <div>
+                <div className="font-semibold">
+                  Restore Complete (
+                  {restoreSummary.mode === 'replace' ? 'Replaced Workspace' : 'Merged Records'})
+                </div>
+                <div className="mt-0.5 tabular-nums">
+                  Batches restored: <strong>{restoreSummary.batchesRestored}</strong> · Students
+                  restored: <strong>{restoreSummary.studentsRestored}</strong> · Customers
+                  restored: <strong>{restoreSummary.customersRestored}</strong>
+                </div>
+              </div>
+              <span className="text-[11px] font-medium text-emerald-800">
+                New Teacher Intake Portal links are ready.
+              </span>
+            </div>
+          )}
+        </section>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {/* Card 1: Excel / CSV Import */}

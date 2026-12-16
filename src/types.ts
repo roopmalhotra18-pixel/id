@@ -214,6 +214,37 @@ export interface SupportTicket {
 export type UserRole = 'user' | 'super_admin';
 export type UserStatus = 'active' | 'suspended';
 
+export type SubscriptionPlanId = 'free' | 'monthly' | 'yearly';
+export type SubscriptionStatus = 'active' | 'pending_upgrade' | 'expired';
+export type SubscriptionRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface SubscriptionPlanInfo {
+  id: SubscriptionPlanId;
+  name: string;
+  audience: string;
+  priceInr: number;
+  billingCycle: 'forever' | 'monthly' | 'yearly';
+  maxBatches: number | null;
+  maxStudentsPerBatch: number | null;
+  maxCustomers: number | null;
+  highlights: string[];
+}
+
+export interface SubscriptionRequestRecord {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  businessName: string;
+  requestedPlan: SubscriptionPlanId;
+  amountInr: number;
+  paymentReference: string;
+  notes: string;
+  status: SubscriptionRequestStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -221,12 +252,17 @@ export interface AuthUser {
   businessName: string;
   role: UserRole;
   status: UserStatus;
+  planId: SubscriptionPlanId;
+  planStatus: SubscriptionStatus;
+  planExpiresAt: string;
+  lastBackupAt?: string;
   createdAt: string;
 }
 
 export interface PlatformPublicStatus {
   allowPublicSignup: boolean;
   hasSuperAdmin: boolean;
+  hasUsers: boolean;
   supportPhone: string;
   platformNotice: string;
 }
@@ -254,4 +290,28 @@ export interface CustomerRecord {
 export interface AdminUserSummary extends AuthUser {
   customerCount: number;
   batchCount: number;
+}
+
+export interface UserBackupPayload {
+  version: 1;
+  app: 'CardCraft Studio';
+  exportedAt: string;
+  user: {
+    fullName: string;
+    businessName: string;
+    email: string;
+    planId: SubscriptionPlanId;
+  };
+  customers: Omit<CustomerRecord, 'userId'>[];
+  batches: SchoolBatch[];
+}
+
+export interface RestoreBackupSummary {
+  mode: 'merge' | 'replace';
+  batchesRestored: number;
+  studentsRestored: number;
+  customersRestored: number;
+  lastBackupAt: string;
+  batches: SchoolBatch[];
+  customers: CustomerRecord[];
 }

@@ -182,7 +182,7 @@ export const CustomersWorkspace: React.FC<CustomersWorkspaceProps> = ({
     const rows = customers.map((c) =>
       [c.fullName, c.company, c.email, c.phone, c.address, c.status, c.notes].map(esc).join(',')
     );
-    const blob = new Blob([[headers.join(','), ...rows].join('\n')], {
+    const blob = new Blob(['\uFEFF' + [headers.join(','), ...rows].join('\n')], {
       type: 'text/csv;charset=utf-8;',
     });
     const url = URL.createObjectURL(blob);

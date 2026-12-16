@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
+  CreditCard,
   Headphones,
   LogOut,
   RefreshCw,
@@ -13,10 +15,13 @@ import {
   UserX,
   X,
 } from 'lucide-react';
+import { SUBSCRIPTION_PLANS } from '../defaults';
 import {
   AdminUserSummary,
   AuthUser,
   PlatformSettings,
+  SubscriptionPlanId,
+  SubscriptionRequestRecord,
   SupportTicket,
   SupportTicketStatus,
 } from '../types';
@@ -30,7 +35,7 @@ interface AdminDashboardProps {
   onSessionExpired: () => void;
 }
 
-type AdminTab = 'users' | 'settings' | 'support';
+type AdminTab = 'users' | 'subscriptions' | 'settings' | 'support';
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   token,
@@ -41,6 +46,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
+  const [subscriptionRequests, setSubscriptionRequests] = useState<SubscriptionRequestRecord[]>(
+    []
+  );
   const [settings, setSettings] = useState<PlatformSettings>({
     allowPublicSignup: true,
     supportPhone: '6264514281',
@@ -78,6 +86,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       const data = await res.json();
       setUsers(data.users || []);
+      setSubscriptionRequests(data.subscriptionRequests || []);
       if (data.settings) {
         setSettings(data.settings);
       }
@@ -110,15 +119,87 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const metrics = useMemo(() => {
     const active = regularUsers.filter((u) => u.status === 'active').length;
-    const suspended = regularUsers.filter((u) => u.status === 'suspended').length;
+    const paidSubscribers = regularUsers.filter((u) => u.planId !== 'free').length;
+    const pendingUpgrades = subscriptionRequests.filter((r) => r.status === 'pending').length;
     const openTickets = tickets.filter((t) => t.status !== 'resolved').length;
     return {
       totalUsers: regularUsers.length,
       active,
-      suspended,
+      paidSubscribers,
+      pendingUpgrades,
       openTickets,
     };
-  }, [regularUsers, tickets]);
+  }, [regularUsers, subscriptionRequests, tickets]);
+
+  const handleChangeUserPlan = async (u: AdminUserSummary, planId: SubscriptionPlanId) => {
+    if (u.role === 'super_admin') return;
+    setBusyUserId(u.id);
+    setError('');
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/plan`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({ planId }),
+      });
+      if (res.status === 401 || res.status === 403) {
+        onSessionExpired();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update plan.');
+      setUsers((prev) =>
+        prev.map((row) => (row.id === u.id ? { ...row, ...(data.user || { planId }) } : row))
+      );
+      setFeedback(`Updated ${u.fullName} to ${SUBSCRIPTION_PLANS[planId].name}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update plan.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleResolveSubscriptionRequest = async (
+    requestId: string,
+    action: 'approve' | 'reject'
+  ) => {
+    setBusyUserId(requestId);
+    setError('');
+    try {
+      const res = await fetch(
+        `/api/admin/subscription-requests/${encodeURIComponent(requestId)}`,
+        {
+          method: 'PATCH',
+          headers: authHeaders,
+          body: JSON.stringify({ action }),
+        }
+      );
+      if (res.status === 401 || res.status === 403) {
+        onSessionExpired();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update request.');
+      if (data.request) {
+        setSubscriptionRequests((prev) =>
+          prev.map((r) => (r.id === data.request.id ? data.request : r))
+        );
+      }
+      if (data.user) {
+        setUsers((prev) =>
+          prev.map((row) => (row.id === data.user.id ? { ...row, ...data.user } : row))
+        );
+      }
+      setFeedback(
+        action === 'approve'
+          ? 'Subscription approved and user plan activated.'
+          : 'Subscription request marked declined.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process request.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
 
   const handleToggleUserStatus = async (u: AdminUserSummary) => {
     if (u.role === 'super_admin') return;
@@ -267,6 +348,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('subscriptions')}
+            className={`py-4 border-b-2 whitespace-nowrap shrink-0 ${
+              activeTab === 'subscriptions'
+                ? 'border-slate-900 text-slate-900 font-semibold'
+                : 'border-transparent text-slate-500 hover:text-slate-900'
+            }`}
+          >
+            Subscriptions ({metrics.pendingUpgrades})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('settings')}
             className={`py-4 border-b-2 whitespace-nowrap shrink-0 ${
               activeTab === 'settings'
@@ -314,6 +406,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {(
           [
             { id: 'users', label: `Users (${metrics.totalUsers})` },
+            { id: 'subscriptions', label: `Plans (${metrics.pendingUpgrades})` },
             { id: 'settings', label: 'Settings' },
             { id: 'support', label: `Support (${metrics.openTickets})` },
           ] as const
@@ -381,18 +474,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
               <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
                 <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                  Suspended
+                  Paid Plans (Mo / Yr)
                 </div>
-                <div className="text-3xl font-bold text-amber-600 font-display tabular-nums mt-1">
-                  {metrics.suspended}
+                <div className="text-3xl font-bold text-emerald-700 font-display tabular-nums mt-1">
+                  {metrics.paidSubscribers}
                 </div>
               </div>
               <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
                 <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                  Open Support Tickets
+                  Pending Upgrades
                 </div>
                 <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-1">
-                  {metrics.openTickets}
+                  {metrics.pendingUpgrades}
                 </div>
               </div>
             </div>
@@ -434,6 +527,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
                           <th className="py-2.5 px-4">User &amp; ID</th>
                           <th className="py-2.5 px-4">Workspace</th>
+                          <th className="py-2.5 px-4">Subscription Plan</th>
                           <th className="py-2.5 px-4 text-right">Customers</th>
                           <th className="py-2.5 px-4 text-right">Batches</th>
                           <th className="py-2.5 px-4">Status</th>
@@ -453,6 +547,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <div className="text-[11px] text-slate-400">
                                 {u.role === 'super_admin' ? 'Platform Owner' : 'Tenant Account'}
                               </div>
+                            </td>
+                            <td className="py-3 px-4">
+                              {u.role === 'super_admin' ? (
+                                <span className="text-[11px] text-slate-400">Owner</span>
+                              ) : (
+                                <select
+                                  aria-label={`Plan for ${u.email}`}
+                                  disabled={busyUserId === u.id}
+                                  value={u.planId}
+                                  onChange={(e) =>
+                                    handleChangeUserPlan(u, e.target.value as SubscriptionPlanId)
+                                  }
+                                  className="h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-600"
+                                >
+                                  <option value="free">Starter Free</option>
+                                  <option value="monthly">Pro Monthly (₹499/mo)</option>
+                                  <option value="yearly">Pro Yearly (₹4,499/yr)</option>
+                                </select>
+                              )}
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
                               {u.customerCount}
@@ -503,6 +616,111 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     <Trash2 className="w-3.5 h-3.5 inline" />
                                   </button>
                                 </>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : activeTab === 'subscriptions' ? (
+              <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+                <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <CreditCard className="w-4 h-4 text-blue-700" />
+                    <h2 className="text-sm font-semibold text-slate-900 font-display">
+                      Subscription Upgrade Requests (Monthly &amp; Yearly)
+                    </h2>
+                  </div>
+                </div>
+                {subscriptionRequests.length === 0 ? (
+                  <div className="p-10 text-center text-xs text-slate-500">
+                    No subscription upgrade requests yet. You can also assign Monthly or Yearly
+                    plans directly in the Registered Users table.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                          <th className="py-2.5 px-4">Tenant</th>
+                          <th className="py-2.5 px-4">Requested Plan</th>
+                          <th className="py-2.5 px-4 text-right">Amount</th>
+                          <th className="py-2.5 px-4">UTR / Payment Ref</th>
+                          <th className="py-2.5 px-4">Status</th>
+                          <th className="py-2.5 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {subscriptionRequests.map((reqRow) => (
+                          <tr key={reqRow.id} className="hover:bg-slate-50/80">
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-slate-900">{reqRow.userName}</div>
+                              <div className="text-[11px] text-slate-500">{reqRow.userEmail}</div>
+                            </td>
+                            <td className="py-3 px-4 font-medium text-slate-800">
+                              {SUBSCRIPTION_PLANS[reqRow.requestedPlan]?.name ||
+                                reqRow.requestedPlan}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
+                              &#8377;{reqRow.amountInr.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="font-mono text-slate-800">
+                                {reqRow.paymentReference}
+                              </div>
+                              {reqRow.notes && (
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {reqRow.notes}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-semibold">
+                              <span
+                                className={
+                                  reqRow.status === 'approved'
+                                    ? 'text-emerald-700'
+                                    : reqRow.status === 'rejected'
+                                      ? 'text-red-600'
+                                      : 'text-amber-700'
+                                }
+                              >
+                                {reqRow.status === 'approved'
+                                  ? 'Approved'
+                                  : reqRow.status === 'rejected'
+                                    ? 'Rejected'
+                                    : 'Pending'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                              {reqRow.status === 'pending' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busyUserId === reqRow.id}
+                                    onClick={() =>
+                                      handleResolveSubscriptionRequest(reqRow.id, 'approve')
+                                    }
+                                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyUserId === reqRow.id}
+                                    onClick={() =>
+                                      handleResolveSubscriptionRequest(reqRow.id, 'reject')
+                                    }
+                                    className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-red-50 text-xs font-medium text-red-600"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">Processed</span>
                               )}
                             </td>
                           </tr>
@@ -615,7 +833,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </h3>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                   Permanently delete <strong>{deleteTarget.email}</strong> and all of their
-                  Customers, CAF Staff, Inventory, Orders, and ID Card batches?
+                  Customers, ID Card batches, and Subscription records?
                 </p>
               </div>
             </div>

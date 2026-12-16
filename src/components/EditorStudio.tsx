@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ChevronLeft,
   ChevronRight,
+  DatabaseBackup,
   Download,
   FileDown,
   Info,
@@ -25,6 +27,7 @@ import {
   CustomerRecord,
   ElementStyle,
   FormFieldsConfig,
+  RestoreBackupSummary,
   SchoolBatch,
   StudentRecord,
   SupportTicket,
@@ -39,6 +42,7 @@ import { ImportWorkspace } from './ImportWorkspace';
 import { CustomersWorkspace } from './OperationsWorkspaces';
 import { PrintSheetModal } from './PrintSheetModal';
 import { ShareModal } from './ShareModal';
+import { SubscriptionPlansWorkspace } from './SubscriptionPlansWorkspace';
 import { SupportDeskWorkspace } from './SupportDeskWorkspace';
 import { SupportModal } from './SupportModal';
 import { TeacherPortal } from './TeacherPortal';
@@ -48,11 +52,12 @@ interface EditorStudioProps {
   user: AuthUser;
   supportPhone: string;
   platformNotice: string;
+  onUserUpdated: (user: AuthUser) => void;
   onLogout: () => void;
   onSessionExpired: () => void;
 }
 
-type StudioTab = 'customers' | 'import' | 'students' | 'studio' | 'support';
+type StudioTab = 'customers' | 'import' | 'students' | 'studio' | 'plans' | 'support';
 
 const SAMPLE_PREVIEW_STUDENT: StudentRecord = {
   id: 'preview_sample',
@@ -75,6 +80,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   user,
   supportPhone,
   platformNotice,
+  onUserUpdated,
   onLogout,
   onSessionExpired,
 }) => {
@@ -91,6 +97,16 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
 
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [customersLoading, setCustomersLoading] = useState(true);
+  const [dataLoadError, setDataLoadError] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupNotice, setBackupNotice] = useState('');
+  const [hasUnbackedChanges, setHasUnbackedChanges] = useState(false);
+  const [batchReminder, setBatchReminder] = useState<{
+    schoolName: string;
+    batchName: string;
+  } | null>(null);
+  const [logoutPromptOpen, setLogoutPromptOpen] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   const [shareOpen, setShareOpen] = useState(false);
@@ -101,6 +117,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   const [teacherPreviewToken, setTeacherPreviewToken] = useState<string | null>(null);
 
   const [creatingBatch, setCreatingBatch] = useState(false);
+  const [batchCreateError, setBatchCreateError] = useState('');
   const [newSchoolName, setNewSchoolName] = useState('');
   const [newBatchName, setNewBatchName] = useState('Annual Student ID Batch');
   const [newAcademicYear, setNewAcademicYear] = useState('2026–2027');
@@ -136,17 +153,41 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     [token]
   );
 
+  const fetchWithRetry = useCallback(
+    async (url: string, attempts = 3): Promise<Response> => {
+      let lastErr: unknown = null;
+      for (let i = 0; i < attempts; i++) {
+        try {
+          const res = await fetch(url, { headers: authHeaders });
+          if (res.status < 500 || i === attempts - 1) {
+            return res;
+          }
+        } catch (err) {
+          lastErr = err;
+          if (i === attempts - 1) throw err;
+        }
+        await new Promise((r) => window.setTimeout(r, 350 * (i + 1)));
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('Network request failed.');
+    },
+    [authHeaders]
+  );
+
   const fetchBatches = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const res = await fetch('/api/studio/batches', { headers: authHeaders });
+        const res = await fetchWithRetry('/api/studio/batches');
         if (res.status === 401) {
           onSessionExpired();
           return;
         }
+        if (!res.ok) {
+          throw new Error('Unable to load school batches.');
+        }
         const body = await res.json();
         const list: SchoolBatch[] = body.batches || [];
+        setDataLoadError('');
         setBatches((prev) => {
           if (silent && prev.length > 0) {
             return list.map((srv) => {
@@ -162,18 +203,26 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         setActiveBatchId((curr) =>
           curr && list.some((b) => b.id === curr) ? curr : list[0]?.id || ''
         );
+      } catch (err) {
+        if (!silent) {
+          setDataLoadError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load workspace data. Please retry.'
+          );
+        }
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [authHeaders, onSessionExpired, activeBatchId]
+    [fetchWithRetry, onSessionExpired, activeBatchId]
   );
 
   const fetchSupportTickets = useCallback(
     async (silent = false) => {
       if (!silent) setTicketsLoading(true);
       try {
-        const res = await fetch('/api/studio/support/tickets', { headers: authHeaders });
+        const res = await fetchWithRetry('/api/studio/support/tickets');
         if (res.status === 401) {
           onSessionExpired();
           return;
@@ -182,31 +231,40 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           const body = await res.json();
           setSupportTickets(body.tickets || []);
         }
+      } catch {
+        // non-blocking background fetch
       } finally {
         if (!silent) setTicketsLoading(false);
       }
     },
-    [authHeaders, onSessionExpired]
+    [fetchWithRetry, onSessionExpired]
   );
 
   const fetchCustomers = useCallback(
     async (silent = false) => {
       if (!silent) setCustomersLoading(true);
       try {
-        const res = await fetch('/api/customers', { headers: authHeaders });
+        const res = await fetchWithRetry('/api/customers');
         if (res.status === 401) {
           onSessionExpired();
           return;
         }
-        if (res.ok) {
-          const data = await res.json();
-          setCustomers(data.customers || []);
+        if (!res.ok) {
+          throw new Error('Unable to load customer records.');
+        }
+        const data = await res.json();
+        setCustomers(data.customers || []);
+      } catch (err) {
+        if (!silent) {
+          setDataLoadError((prev) =>
+            prev || (err instanceof Error ? err.message : 'Unable to load customer records.')
+          );
         }
       } finally {
         if (!silent) setCustomersLoading(false);
       }
     },
-    [authHeaders, onSessionExpired]
+    [fetchWithRetry, onSessionExpired]
   );
 
   useEffect(() => {
@@ -225,6 +283,16 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     }, 10000);
     return () => window.clearInterval(interval);
   }, [fetchBatches, fetchSupportTickets, fetchCustomers]);
+
+  useEffect(() => {
+    if (!hasUnbackedChanges) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnbackedChanges]);
 
   const apiMutate = useCallback(
     async <T,>(url: string, method: 'POST' | 'PATCH' | 'DELETE', payload?: unknown): Promise<T> => {
@@ -251,6 +319,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   ) => {
     const data = await apiMutate<{ customer: CustomerRecord }>('/api/customers', 'POST', payload);
     setCustomers((prev) => [data.customer, ...prev]);
+    setHasUnbackedChanges(true);
   };
 
   const handleUpdateCustomer = async (
@@ -263,11 +332,13 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
       payload
     );
     setCustomers((prev) => prev.map((c) => (c.id === id ? data.customer : c)));
+    setHasUnbackedChanges(true);
   };
 
   const handleDeleteCustomer = async (id: string) => {
     await apiMutate(`/api/customers/${encodeURIComponent(id)}`, 'DELETE');
     setCustomers((prev) => prev.filter((c) => c.id !== id));
+    setHasUnbackedChanges(true);
   };
 
   const handleUpdateSupportTicket = async (
@@ -346,6 +417,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         }
         if (!res.ok) throw new Error('Save failed');
         setSaveState('saved');
+        setHasUnbackedChanges(true);
       } catch {
         setSaveState('error');
       }
@@ -437,6 +509,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   const handleCreateBatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSchoolName.trim()) return;
+    setBatchCreateError('');
     const res = await fetch('/api/studio/batches', {
       method: 'POST',
       headers: authHeaders,
@@ -450,13 +523,20 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
       onSessionExpired();
       return;
     }
+    const body = await res.json().catch(() => ({}));
     if (res.ok) {
-      const body = await res.json();
       const created = body.batch as SchoolBatch;
       setBatches((prev) => [created, ...prev]);
       setActiveBatchId(created.id);
       setCreatingBatch(false);
       setNewSchoolName('');
+      setHasUnbackedChanges(true);
+      setBatchReminder({
+        schoolName: created.schoolName,
+        batchName: created.batchName,
+      });
+    } else {
+      setBatchCreateError(body.error || 'Unable to create batch.');
     }
   };
 
@@ -473,6 +553,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         }
         return next;
       });
+      setHasUnbackedChanges(true);
     }
   };
 
@@ -497,6 +578,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
       setBatches((prev) =>
         prev.map((b) => (b.id === activeBatch.id ? (body.batch as SchoolBatch) : b))
       );
+      setHasUnbackedChanges(true);
     }
   };
 
@@ -520,6 +602,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         )
       );
       setActiveStudentId(created.id);
+      setHasUnbackedChanges(true);
       setNewStudentForm({
         fullName: '',
         className: '',
@@ -562,6 +645,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
               : b
           )
         );
+        setHasUnbackedChanges(true);
         setEditingStudent(null);
       }
     } finally {
@@ -583,6 +667,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             : b
         )
       );
+      setHasUnbackedChanges(true);
     }
   };
 
@@ -638,7 +723,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         .map(escapeCsv)
         .join(',')
     );
-    const csv = [headers.join(','), ...rows].join('\n');
+    const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -648,6 +733,88 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportCustomersCsv = () => {
+    const headers = ['Customer Name', 'Organization', 'Email', 'Phone', 'Address', 'Status', 'Notes'];
+    const esc = (v: string) => `"${(v || '').replace(/"/g, '""')}"`;
+    const rows = customers.map((c) =>
+      [c.fullName, c.company, c.email, c.phone, c.address, c.status, c.notes].map(esc).join(',')
+    );
+    const blob = new Blob(['\uFEFF' + [headers.join(','), ...rows].join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'cardcraft-customers.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadFullBackup = async () => {
+    setBackupBusy(true);
+    setBackupNotice('');
+    try {
+      const res = await fetch('/api/studio/backup', { headers: authHeaders });
+      if (res.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to generate backup.');
+      }
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(data.backup, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cardcraft-backup-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      if (data.lastBackupAt) {
+        onUserUpdated({ ...user, lastBackupAt: data.lastBackupAt });
+      }
+      setHasUnbackedChanges(false);
+      setBatchReminder(null);
+      setBackupNotice(`Backup downloaded (cardcraft-backup-${dateStr}.json).`);
+    } catch (err) {
+      setDataLoadError(err instanceof Error ? err.message : 'Unable to generate backup.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleBackupAndLogout = async () => {
+    setLogoutBusy(true);
+    try {
+      await handleDownloadFullBackup();
+    } finally {
+      setLogoutBusy(false);
+      setLogoutPromptOpen(false);
+      onLogout();
+    }
+  };
+
+  const handleBackupRestored = (summary: RestoreBackupSummary) => {
+    setBatches(summary.batches);
+    setCustomers(summary.customers);
+    setActiveBatchId(summary.batches[0]?.id || '');
+    setActiveStudentId(summary.batches[0]?.students[0]?.id || '');
+    setHasUnbackedChanges(false);
+    setBatchReminder(null);
+    onUserUpdated({ ...user, lastBackupAt: summary.lastBackupAt });
+    setBackupNotice(
+      `Restored ${summary.batchesRestored} batches, ${summary.studentsRestored} students, and ${summary.customersRestored} customers.`
+    );
   };
 
   const filteredRoster = useMemo(() => {
@@ -688,6 +855,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     { id: 'import', label: 'Import & Data' },
     { id: 'students', label: `Students (${activeBatch?.students.length || 0})` },
     { id: 'studio', label: 'Card Studio' },
+    { id: 'plans', label: 'Plans' },
     { id: 'support', label: openTicketsCount > 0 ? `Support (${openTicketsCount})` : 'Support' },
   ];
 
@@ -728,6 +896,16 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            disabled={backupBusy}
+            onClick={handleDownloadFullBackup}
+            title="Download full JSON backup of all your workspace data"
+            className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-medium text-slate-700 hover:text-slate-900 items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50"
+          >
+            <DatabaseBackup className="w-3.5 h-3.5 text-blue-700" />
+            {backupBusy ? 'Backing up...' : 'Backup'}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               fetchBatches(true);
               fetchSupportTickets(true);
@@ -759,7 +937,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           </button>
           <button
             type="button"
-            onClick={onLogout}
+            onClick={() => setLogoutPromptOpen(true)}
             title={`Sign out (${user.email})`}
             className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
@@ -768,6 +946,76 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           </button>
         </div>
       </header>
+
+      {batchReminder && (
+        <div className="no-print px-5 py-2.5 bg-blue-50 border-b border-blue-200 text-xs text-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <DatabaseBackup className="w-4 h-4 text-blue-700 shrink-0" />
+            <span>
+              Batch <strong>{batchReminder.schoolName}</strong> added. Download a local JSON backup
+              so your batch &amp; Teacher Portal links stay safe before closing or restarting the
+              server.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={handleDownloadFullBackup}
+              className="h-7 px-3 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <FileDown className="w-3 h-3" />
+              {backupBusy ? 'Saving...' : 'Download Full Backup (.json)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatchReminder(null)}
+              className="h-7 px-2.5 rounded-md border border-blue-200 bg-white hover:bg-blue-100 text-[11px] font-medium text-slate-600"
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      )}
+
+      {dataLoadError && (
+        <div className="no-print px-5 py-2 bg-red-50 border-b border-red-200 text-xs text-red-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+            <span>
+              {dataLoadError} Need recovery help? Call{' '}
+              <a href={`tel:${supportPhone}`} className="font-mono font-semibold underline">
+                {supportPhone}
+              </a>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDataLoadError('');
+              fetchBatches(false);
+              fetchCustomers(false);
+              fetchSupportTickets(false);
+            }}
+            className="h-7 px-3 rounded bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold shrink-0"
+          >
+            Retry Loading
+          </button>
+        </div>
+      )}
+
+      {backupNotice && (
+        <div className="no-print px-5 py-2 bg-emerald-50 border-b border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-3 shrink-0">
+          <span className="font-medium">{backupNotice}</span>
+          <button
+            type="button"
+            onClick={() => setBackupNotice('')}
+            className="text-emerald-700 hover:text-emerald-950 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {platformNotice && !noticeDismissed && (
         <div className="no-print px-5 py-2 bg-blue-50 border-b border-blue-200 text-xs text-blue-900 flex items-center justify-between gap-3 shrink-0">
@@ -848,6 +1096,22 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
               onSubmit={handleCreateBatch}
               className="p-3 border-b border-slate-200 bg-slate-50 space-y-2"
             >
+              {batchCreateError && (
+                <div className="p-2 rounded bg-red-50 border border-red-200 text-[11px] text-red-700 space-y-1">
+                  <div>{batchCreateError}</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatingBatch(false);
+                      setBatchCreateError('');
+                      setWorkspaceView('plans');
+                    }}
+                    className="font-semibold text-blue-700 hover:underline"
+                  >
+                    View Monthly / Yearly Plans &rarr;
+                  </button>
+                </div>
+              )}
               <input
                 type="text"
                 required
@@ -879,7 +1143,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCreatingBatch(false)}
+                  onClick={() => {
+                    setCreatingBatch(false);
+                    setBatchCreateError('');
+                  }}
                   className="h-7 px-2 rounded border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-100"
                 >
                   Cancel
@@ -992,6 +1259,14 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             onUpdate={handleUpdateCustomer}
             onDelete={handleDeleteCustomer}
           />
+        ) : workspaceView === 'plans' ? (
+          <SubscriptionPlansWorkspace
+            token={token}
+            user={user}
+            supportPhone={supportPhone}
+            onUserUpdated={onUserUpdated}
+            onSessionExpired={onSessionExpired}
+          />
         ) : workspaceView === 'support' ? (
           <SupportDeskWorkspace
             tickets={supportTickets}
@@ -1008,12 +1283,21 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           /* 2. IMPORT & DATA VIEW */
           <ImportWorkspace
             batch={activeBatch}
+            allBatches={batches}
+            customers={customers}
+            lastBackupAt={user.lastBackupAt}
+            supportPhone={supportPhone}
             authHeaders={authHeaders}
-            onBatchUpdated={(updated) =>
-              setBatches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
-            }
+            onBatchUpdated={(updated) => {
+              setBatches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+              setHasUnbackedChanges(true);
+            }}
+            onBackupRestored={handleBackupRestored}
+            onDownloadFullBackup={handleDownloadFullBackup}
+            backupBusy={backupBusy}
             onSessionExpired={onSessionExpired}
             onExportCsv={handleExportCsv}
+            onExportCustomersCsv={handleExportCustomersCsv}
           />
         ) : workspaceView === 'students' ? (
           /* 3. STUDENTS ROSTER VIEW */
@@ -1048,7 +1332,16 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
                     className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-40"
                   >
                     <FileDown className="w-3.5 h-3.5 text-blue-700" />
-                    Export CSV
+                    Export Students (CSV)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCustomersCsv}
+                    disabled={customers.length === 0}
+                    className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <FileDown className="w-3.5 h-3.5 text-blue-700" />
+                    Export Customers (CSV)
                   </button>
                   <button
                     type="button"
@@ -1633,6 +1926,128 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           onClose={() => setSupportModalOpen(false)}
           onTicketCreated={() => fetchSupportTickets(true)}
         />
+      )}
+
+      {/* Logout Auto-Save Backup Prompt Modal */}
+      {logoutPromptOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+                  <DatabaseBackup className="w-4 h-4 text-blue-700" />
+                </div>
+                <h2 className="text-base font-semibold text-slate-900 font-display">
+                  Save Backup Before Logout?
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={logoutBusy}
+                onClick={() => setLogoutPromptOpen(false)}
+                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {hasUnbackedChanges
+                  ? 'You made changes in this session that have not been saved to a local backup file yet. Download a copy so your data stays safe if the server sleeps or restarts.'
+                  : 'Download a local backup copy of your batches, students, photos, and customers before signing out.'}
+              </p>
+
+              <div className="grid grid-cols-3 gap-2.5 text-center">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  <div className="text-[11px] text-slate-500">Batches</div>
+                  <div className="text-sm font-bold text-slate-900 tabular-nums mt-0.5">
+                    {batches.length}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  <div className="text-[11px] text-slate-500">Students</div>
+                  <div className="text-sm font-bold text-blue-700 tabular-nums mt-0.5">
+                    {batches.reduce((sum, b) => sum + b.students.length, 0)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  <div className="text-[11px] text-slate-500">Customers</div>
+                  <div className="text-sm font-bold text-slate-900 tabular-nums mt-0.5">
+                    {customers.length}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  disabled={logoutBusy || backupBusy}
+                  onClick={handleBackupAndLogout}
+                  className="w-full h-10 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+                >
+                  <FileDown className="w-4 h-4" />
+                  {logoutBusy ? 'Downloading Backup...' : 'Download Backup (.json) & Logout'}
+                </button>
+
+                {activeBatch && activeBatch.students.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={logoutBusy}
+                    onClick={() => {
+                      handleExportCsv();
+                      setLogoutPromptOpen(false);
+                      onLogout();
+                    }}
+                    className="w-full h-9 px-4 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5"
+                  >
+                    <FileDown className="w-3.5 h-3.5 text-blue-700" />
+                    Export Students (CSV) &amp; Logout
+                  </button>
+                )}
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={logoutBusy}
+                    onClick={() => setLogoutPromptOpen(false)}
+                    className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={logoutBusy}
+                    onClick={() => {
+                      setLogoutPromptOpen(false);
+                      onLogout();
+                    }}
+                    className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800"
+                  >
+                    Logout Without Saving
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 text-[11px] text-slate-500 flex items-center justify-between">
+              <span>
+                Last backup:{' '}
+                <strong className="text-slate-700 tabular-nums">
+                  {user.lastBackupAt
+                    ? new Date(user.lastBackupAt).toLocaleString()
+                    : 'Not backed up yet'}
+                </strong>
+              </span>
+              <a
+                href={`tel:${supportPhone}`}
+                className="font-mono font-semibold text-blue-700 hover:underline"
+              >
+                {supportPhone}
+              </a>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

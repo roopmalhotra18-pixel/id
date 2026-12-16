@@ -793,15 +793,43 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   if (loadError || !data) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4 shadow-xs">
           <AlertCircle className="w-8 h-8 text-slate-400 mx-auto" />
           <h1 className="text-lg font-semibold text-slate-900 font-display">
             Intake Link Unavailable
           </h1>
-          <p className="text-sm text-slate-600">
-            {loadError || 'This school data collection link could not be found.'}
+          <p className="text-sm text-slate-600 leading-relaxed">
+            {loadError || 'This school data collection link could not be found.'}{' '}
+            Please ask your studio coordinator for the latest link if the batch was updated or the
+            server restarted.
           </p>
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={fetchPortalData}
+              className="h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setSupportOpen(true)}
+              className="h-9 px-4 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              Support ({SUPPORT_PHONE})
+            </button>
+          </div>
         </div>
+        {supportOpen && (
+          <SupportModal
+            source="teacher_portal"
+            schoolName="Unavailable Portal Link"
+            shareToken={shareToken}
+            onClose={() => setSupportOpen(false)}
+          />
+        )}
       </div>
     );
   }

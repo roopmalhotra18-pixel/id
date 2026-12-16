@@ -22,7 +22,9 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
   status,
   onAuthenticated,
 }) => {
-  const [mode, setMode] = useState<AuthMode>('login');
+  const [mode, setMode] = useState<AuthMode>(() =>
+    status.hasUsers === false && status.allowPublicSignup ? 'signup' : 'login'
+  );
   const [fullName, setFullName] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
@@ -43,20 +45,22 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const normalizedEmail = email.replace(/\s+/g, '').toLowerCase();
+    setEmail(normalizedEmail);
     setBusy(true);
     try {
       let endpoint = '/api/auth/login';
-      let payload: Record<string, string> = { email, password };
+      let payload: Record<string, string> = { email: normalizedEmail, password };
 
       if (mode === 'signup') {
         endpoint = '/api/auth/signup';
-        payload = { fullName, businessName, email, password };
+        payload = { fullName: fullName.trim(), businessName: businessName.trim(), email: normalizedEmail, password };
       } else if (mode === 'admin_login') {
         endpoint = '/api/admin/login';
-        payload = { email, password };
+        payload = { email: normalizedEmail, password };
       } else if (mode === 'admin_claim') {
         endpoint = '/api/admin/claim';
-        payload = { fullName: fullName || 'Platform Owner', email, password };
+        payload = { fullName: fullName.trim() || 'Platform Owner', email: normalizedEmail, password };
       }
 
       const res = await fetch(endpoint, {
@@ -162,9 +166,24 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
             </div>
           )}
 
+          {status.hasUsers === false && mode === 'signup' && !error && (
+            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
+              No accounts exist on this server yet. Create your private account below to get started.
+            </div>
+          )}
+
           {error && (
-            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-              {error}
+            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 space-y-1.5">
+              <div>{error}</div>
+              {mode === 'login' && status.allowPublicSignup && (
+                <button
+                  type="button"
+                  onClick={() => switchMode('signup')}
+                  className="font-semibold text-blue-700 hover:underline block"
+                >
+                  Switch to Create Account &rarr;
+                </button>
+              )}
             </div>
           )}
 
@@ -213,7 +232,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
                 maxLength={120}
                 autoFocus={mode === 'login' || mode === 'admin_login'}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => setEmail(e.target.value.replace(/\s+/g, ''))}
                 placeholder="you@company.com"
                 className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
               />

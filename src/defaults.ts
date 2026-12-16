@@ -5,11 +5,64 @@ import {
   ElementStyle,
   FieldLabelsConfig,
   SchoolBatch,
+  SubscriptionPlanId,
+  SubscriptionPlanInfo,
   SupportedLanguage,
 } from './types';
 
 export const SUPPORT_PHONE = '6264514281';
 export const SUPPORT_HOURS = 'Mon–Sat · 9:00 AM – 8:00 PM';
+
+export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanId, SubscriptionPlanInfo> = {
+  free: {
+    id: 'free',
+    name: 'Starter Plan',
+    audience: 'For individual trial & single-school testing',
+    priceInr: 0,
+    billingCycle: 'forever',
+    maxBatches: 2,
+    maxStudentsPerBatch: 50,
+    maxCustomers: 25,
+    highlights: [
+      'Up to 2 School ID Batches',
+      'Up to 50 Students per Batch',
+      'Up to 25 Customer Records',
+      'Teacher Intake Link & 300-DPI Export',
+    ],
+  },
+  monthly: {
+    id: 'monthly',
+    name: 'Studio Pro Monthly',
+    audience: 'For active print shops & school card vendors',
+    priceInr: 499,
+    billingCycle: 'monthly',
+    maxBatches: 25,
+    maxStudentsPerBatch: 1000,
+    maxCustomers: null,
+    highlights: [
+      'Up to 25 School ID Batches',
+      'Up to 1,000 Students per Batch',
+      'Unlimited Customer Records',
+      'Excel / Photo ZIP Import & Copyright Tools',
+    ],
+  },
+  yearly: {
+    id: 'yearly',
+    name: 'Studio Pro Yearly',
+    audience: 'For scaling agencies & multi-district print studios',
+    priceInr: 4499,
+    billingCycle: 'yearly',
+    maxBatches: null,
+    maxStudentsPerBatch: null,
+    maxCustomers: null,
+    highlights: [
+      'Unlimited School ID Batches',
+      'Unlimited Students & Photos per Batch',
+      'Unlimited Customer Directory',
+      'Save 25% vs Monthly + Priority Phone Support',
+    ],
+  },
+};
 
 export const STUDIO_FONT_OPTIONS = [
   { label: 'Plus Jakarta Sans', value: '"Plus Jakarta Sans", sans-serif' },

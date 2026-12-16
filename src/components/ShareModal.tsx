@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Copy,
+  ExternalLink,
   Eye,
   Link2,
   PauseCircle,
@@ -33,8 +34,33 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const shareUrl = `${window.location.origin}/?portal=${encodeURIComponent(batch.shareToken)}`;
 
   const copyText = async (text: string, which: 'link' | 'invite') => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+      document.body.removeChild(ta);
+    }
+
+    if (copied) {
       if (which === 'link') {
         setCopiedLink(true);
         setTimeout(() => setCopiedLink(false), 2000);
@@ -42,8 +68,6 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         setCopiedInvite(true);
         setTimeout(() => setCopiedInvite(false), 2000);
       }
-    } catch {
-      // Fallback
     }
   };
 
@@ -120,6 +144,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               <Eye className="w-3.5 h-3.5" />
               Preview Teacher View
             </button>
+
+            <a
+              href={shareUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+              Open Link
+            </a>
           </div>
 
           <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">

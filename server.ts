@@ -1,9 +1,9 @@
+import 'dotenv/config';
 import crypto from 'crypto';
-import dotenv from 'dotenv';
 import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { createDefaultTemplate } from './src/defaults';
+import { createDefaultTemplate, SUBSCRIPTION_PLANS } from './src/defaults';
 import {
   adminDb,
   createSessionRecord,
@@ -18,6 +18,7 @@ import {
   getUserById,
   hashPassword,
   hasSuperAdminAccount,
+  initDatabasePersistence,
   isSessionActive,
   revokeSession,
   safeEqualHex,
@@ -29,15 +30,14 @@ import {
   FormFieldsConfig,
   SchoolBatch,
   StudentRecord,
+  SubscriptionPlanId,
   SupportCategory,
   SupportSource,
   SupportTicketStatus,
   UserRole,
 } from './src/types';
 
-dotenv.config();
-
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24; // 24 hours
 
@@ -127,6 +127,11 @@ function cleanStr(val: unknown, maxLen: number): string {
   return val.trim().slice(0, maxLen);
 }
 
+function cleanEmail(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  return val.replace(/\s+/g, '').toLowerCase().slice(0, 120);
+}
+
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 120;
 }
@@ -213,6 +218,7 @@ function sanitizeTemplateAssets(template: CardTemplateConfig): CardTemplateConfi
 }
 
 async function startServer() {
+  await initDatabasePersistence();
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16mb' }));
@@ -233,7 +239,7 @@ async function startServer() {
 
     const fullName = cleanStr(req.body?.fullName, 80);
     const businessName = cleanStr(req.body?.businessName, 100) || `${fullName}'s Workspace`;
-    const email = cleanStr(req.body?.email, 120).toLowerCase();
+    const email = cleanEmail(req.body?.email);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (fullName.length < 2) {
@@ -266,17 +272,19 @@ async function startServer() {
   });
 
   app.post('/api/auth/login', (req, res) => {
-    const email = cleanStr(req.body?.email, 120).toLowerCase();
+    const email = cleanEmail(req.body?.email);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!isValidEmail(email) || !password) {
-      res.status(400).json({ error: 'Email and password are required.' });
+      res.status(400).json({ error: 'Please enter a valid email address and password.' });
       return;
     }
 
     const record = getUserByEmail(email);
-    if (!record || record.role === 'super_admin') {
-      res.status(401).json({ error: 'Invalid email or password.' });
+    if (!record) {
+      res.status(401).json({
+        error: 'No account matched that email and password. If you are new or the server restarted, switch to Create Account.',
+      });
       return;
     }
 
@@ -317,7 +325,7 @@ async function startServer() {
       res.status(409).json({ error: 'Super-admin account is already configured.' });
       return;
     }
-    const email = cleanStr(req.body?.email, 120).toLowerCase();
+    const email = cleanEmail(req.body?.email);
     const fullName = cleanStr(req.body?.fullName, 80) || 'Platform Owner';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -346,11 +354,11 @@ async function startServer() {
   });
 
   app.post('/api/admin/login', (req, res) => {
-    const email = cleanStr(req.body?.email, 120).toLowerCase();
+    const email = cleanEmail(req.body?.email);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     const envPass = (process.env.SUPER_ADMIN_PASSCODE || '').trim();
-    const envEmail = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+    const envEmail = cleanEmail(process.env.SUPER_ADMIN_EMAIL || '');
 
     if (envPass.length > 0) {
       if (envEmail && email !== envEmail) {
@@ -393,11 +401,50 @@ async function startServer() {
     const users = adminDb.listUsers();
     const settings = getPlatformSettings();
     const tickets = adminDb.listAllSupportTickets();
-    res.json({ users, settings, tickets });
+    const subscriptionRequests = adminDb.listAllSubscriptionRequests();
+    res.json({ users, settings, tickets, subscriptionRequests });
   });
 
   app.get('/api/admin/users', requireSuperAdmin, (_req, res) => {
     res.json({ users: adminDb.listUsers() });
+  });
+
+  app.patch('/api/admin/users/:userId/plan', requireSuperAdmin, (req, res) => {
+    const { userId } = req.params;
+    if (!isValidId(userId)) {
+      res.status(400).json({ error: 'Invalid user ID.' });
+      return;
+    }
+    const rawPlan = cleanStr(req.body?.planId, 20) as SubscriptionPlanId;
+    if (rawPlan !== 'free' && rawPlan !== 'monthly' && rawPlan !== 'yearly') {
+      res.status(400).json({ error: 'Valid planId ("free", "monthly", or "yearly") is required.' });
+      return;
+    }
+    const updated = adminDb.updateUserPlan(userId, rawPlan);
+    if (!updated) {
+      res.status(404).json({ error: 'User not found or protected.' });
+      return;
+    }
+    res.json({ user: updated });
+  });
+
+  app.patch('/api/admin/subscription-requests/:requestId', requireSuperAdmin, (req, res) => {
+    const { requestId } = req.params;
+    if (!isValidId(requestId)) {
+      res.status(400).json({ error: 'Invalid request ID.' });
+      return;
+    }
+    const action = req.body?.action === 'approve' ? 'approve' : req.body?.action === 'reject' ? 'reject' : null;
+    if (!action) {
+      res.status(400).json({ error: 'Valid action ("approve" or "reject") is required.' });
+      return;
+    }
+    const result = adminDb.resolveSubscriptionRequest(requestId, action);
+    if (!result) {
+      res.status(404).json({ error: 'Subscription request not found.' });
+      return;
+    }
+    res.json(result);
   });
 
   app.patch('/api/admin/users/:userId', requireSuperAdmin, (req, res) => {
@@ -509,6 +556,14 @@ async function startServer() {
       return;
     }
     const tenant = forTenant(req.auth!.user.id);
+    const plan = SUBSCRIPTION_PLANS[req.auth!.user.planId] || SUBSCRIPTION_PLANS.free;
+    const existingCustomers = tenant.listCustomers();
+    if (plan.maxCustomers !== null && existingCustomers.length >= plan.maxCustomers) {
+      res.status(403).json({
+        error: `Your ${plan.name} supports up to ${plan.maxCustomers} customer records. Upgrade to Monthly or Yearly in Plans for unlimited customers.`,
+      });
+      return;
+    }
     const customer = tenant.createCustomer({
       fullName,
       email: cleanStr(req.body?.email, 120),
@@ -562,7 +617,74 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // --- B. ID CARD STUDIO BATCHES & STUDENTS (Strictly Per-User) ---
+  // --- B. SUBSCRIPTION PLANS & BILLING (Per-User) ---
+  app.get('/api/studio/subscription', requireUserAuth, (req: AuthenticatedRequest, res) => {
+    const freshUser = getUserById(req.auth!.user.id) || req.auth!.user;
+    const tenant = forTenant(freshUser.id);
+    res.json({
+      user: freshUser,
+      plans: Object.values(SUBSCRIPTION_PLANS),
+      usage: {
+        batchesCount: tenant.listBatches().length,
+        customersCount: tenant.listCustomers().length,
+      },
+      requests: tenant.listSubscriptionRequests(),
+    });
+  });
+
+  app.post('/api/studio/subscription/select', requireUserAuth, (req: AuthenticatedRequest, res) => {
+    const requestedPlan = cleanStr(req.body?.planId, 20) as SubscriptionPlanId;
+    const mode = req.body?.mode === 'trial' ? 'trial' : req.body?.mode === 'downgrade' ? 'downgrade' : 'request';
+    if (requestedPlan !== 'free' && requestedPlan !== 'monthly' && requestedPlan !== 'yearly') {
+      res.status(400).json({ error: 'Select a valid plan: Starter, Monthly, or Yearly.' });
+      return;
+    }
+
+    const tenant = forTenant(req.auth!.user.id);
+
+    if (requestedPlan === 'free' || mode === 'downgrade') {
+      const updatedUser = tenant.activatePlanDirectly('free');
+      res.json({
+        user: updatedUser,
+        message: 'Switched account to the Starter Free plan.',
+      });
+      return;
+    }
+
+    if (mode === 'trial') {
+      const updatedUser = tenant.activatePlanDirectly(requestedPlan, 14);
+      res.json({
+        user: updatedUser,
+        message: `14-day ${SUBSCRIPTION_PLANS[requestedPlan].name} trial activated immediately.`,
+      });
+      return;
+    }
+
+    const paymentReference = cleanStr(req.body?.paymentReference, 80);
+    const notes = cleanStr(req.body?.notes, 300);
+    if (paymentReference.length < 3) {
+      res.status(400).json({
+        error: 'Please enter a UPI / Transaction reference or choose Start 14-Day Trial.',
+      });
+      return;
+    }
+
+    const planInfo = SUBSCRIPTION_PLANS[requestedPlan];
+    const requestRecord = tenant.createSubscriptionRequest({
+      requestedPlan,
+      amountInr: planInfo.priceInr,
+      paymentReference,
+      notes,
+    });
+    const updatedUser = getUserById(req.auth!.user.id)!;
+    res.status(201).json({
+      user: updatedUser,
+      request: requestRecord,
+      message: `${planInfo.name} upgrade request submitted. Admin approval or helpline verification activates your full term.`,
+    });
+  });
+
+  // --- C. ID CARD STUDIO BATCHES & STUDENTS (Strictly Per-User) ---
   app.get('/api/studio/batches', requireUserAuth, (req: AuthenticatedRequest, res) => {
     const tenant = forTenant(req.auth!.user.id);
     res.json({ batches: tenant.listBatches() });
@@ -596,6 +718,15 @@ async function startServer() {
     }
 
     const tenant = forTenant(req.auth!.user.id);
+    const plan = SUBSCRIPTION_PLANS[req.auth!.user.planId] || SUBSCRIPTION_PLANS.free;
+    const existingBatches = tenant.listBatches();
+    if (plan.maxBatches !== null && existingBatches.length >= plan.maxBatches) {
+      res.status(403).json({
+        error: `Your ${plan.name} supports up to ${plan.maxBatches} school batches. Upgrade to Monthly or Yearly in Plans to create more.`,
+      });
+      return;
+    }
+
     const batch = tenant.createBatch({
       schoolName,
       batchName,
@@ -866,6 +997,167 @@ async function startServer() {
       res.json({ ok: true });
     }
   );
+
+  // --- D. FULL USER-SCOPED BACKUP & RESTORE ---
+  app.get('/api/studio/backup', requireUserAuth, (req: AuthenticatedRequest, res) => {
+    const freshUser = getUserById(req.auth!.user.id) || req.auth!.user;
+    const tenant = forTenant(freshUser.id);
+    const { payload, lastBackupAt } = tenant.exportBackup(freshUser);
+    res.json({ backup: payload, lastBackupAt });
+  });
+
+  app.post('/api/studio/backup/restore', requireUserAuth, (req: AuthenticatedRequest, res) => {
+    const mode = req.body?.mode === 'replace' ? 'replace' : req.body?.mode === 'merge' ? 'merge' : null;
+    if (!mode) {
+      res.status(400).json({ error: 'Specify restore mode ("merge" or "replace").' });
+      return;
+    }
+
+    const source =
+      req.body?.backup && typeof req.body.backup === 'object'
+        ? (req.body.backup as Record<string, unknown>)
+        : (req.body as Record<string, unknown>);
+
+    const rawCustomers = source?.customers;
+    const rawBatches = source?.batches;
+
+    if (!Array.isArray(rawCustomers) && !Array.isArray(rawBatches)) {
+      res.status(400).json({
+        error: 'Invalid backup file structure. Expected customers and/or batches arrays.',
+      });
+      return;
+    }
+
+    const customerList = Array.isArray(rawCustomers) ? rawCustomers : [];
+    const batchList = Array.isArray(rawBatches) ? rawBatches : [];
+
+    if (customerList.length > 2000) {
+      res.status(400).json({ error: 'Backup contains too many customers (max 2000).' });
+      return;
+    }
+    if (batchList.length > 200) {
+      res.status(400).json({ error: 'Backup contains too many batches (max 200).' });
+      return;
+    }
+
+    const safeCustomers: Array<{
+      fullName: string;
+      email: string;
+      phone: string;
+      company: string;
+      address: string;
+      notes: string;
+      status: 'active' | 'inactive';
+    }> = [];
+
+    for (const raw of customerList) {
+      if (!raw || typeof raw !== 'object') continue;
+      const rec = raw as Record<string, unknown>;
+      const fullName = cleanStr(rec.fullName, 100);
+      if (fullName.length < 2) continue;
+      safeCustomers.push({
+        fullName,
+        email: cleanStr(rec.email, 120),
+        phone: cleanStr(rec.phone, 36),
+        company: cleanStr(rec.company, 100),
+        address: cleanStr(rec.address, 200),
+        notes: cleanStr(rec.notes, 500),
+        status: rec.status === 'inactive' ? 'inactive' : 'active',
+      });
+    }
+
+    const safeBatches: Array<{
+      schoolName: string;
+      batchName: string;
+      academicYear: string;
+      formPaused: boolean;
+      teacherInstructions: string;
+      formFields: FormFieldsConfig;
+      template: CardTemplateConfig;
+      students: Omit<StudentRecord, 'id' | 'updatedAt'>[];
+    }> = [];
+
+    for (const raw of batchList) {
+      if (!raw || typeof raw !== 'object') continue;
+      const rec = raw as Record<string, unknown>;
+      const schoolName = cleanStr(rec.schoolName, 100);
+      if (schoolName.length < 2) continue;
+      const batchName = cleanStr(rec.batchName, 100) || 'Restored ID Batch';
+      const academicYear = cleanStr(rec.academicYear, 30) || '2026–2027';
+      const formPaused = Boolean(rec.formPaused);
+      const teacherInstructions =
+        cleanStr(rec.teacherInstructions, 400) ||
+        'Please enter accurate student details and upload or capture a clear front-facing portrait photo.';
+
+      const rawFf =
+        rec.formFields && typeof rec.formFields === 'object'
+          ? (rec.formFields as Partial<FormFieldsConfig>)
+          : {};
+      const formFields: FormFieldsConfig = {
+        requirePhoto: Boolean(rawFf.requirePhoto),
+        showFamilyNames: rawFf.showFamilyNames !== undefined ? Boolean(rawFf.showFamilyNames) : true,
+        showDob: rawFf.showDob !== undefined ? Boolean(rawFf.showDob) : true,
+        showBloodGroup: rawFf.showBloodGroup !== undefined ? Boolean(rawFf.showBloodGroup) : true,
+        showPhone: rawFf.showPhone !== undefined ? Boolean(rawFf.showPhone) : true,
+        showAddress: rawFf.showAddress !== undefined ? Boolean(rawFf.showAddress) : true,
+      };
+
+      const rawTpl =
+        rec.template && typeof rec.template === 'object'
+          ? (rec.template as CardTemplateConfig)
+          : createDefaultTemplate(schoolName);
+      const defTpl = createDefaultTemplate(schoolName);
+      const mergedTpl: CardTemplateConfig = {
+        ...defTpl,
+        ...rawTpl,
+        header: { ...defTpl.header, ...(rawTpl.header || {}) },
+        footer: { ...defTpl.footer, ...(rawTpl.footer || {}) },
+        background: { ...defTpl.background, ...(rawTpl.background || {}) },
+        copyright: { ...defTpl.copyright, ...(rawTpl.copyright || {}) },
+        photo: { ...defTpl.photo, ...(rawTpl.photo || {}) },
+        qrCode: { ...defTpl.qrCode, ...(rawTpl.qrCode || {}) },
+        fieldLabels: { ...defTpl.fieldLabels, ...(rawTpl.fieldLabels || {}) },
+        elements: { ...defTpl.elements, ...(rawTpl.elements || {}) },
+      };
+      const template = sanitizeTemplateAssets(mergedTpl);
+
+      const rawStudents = Array.isArray(rec.students) ? rec.students.slice(0, 2000) : [];
+      const students: Omit<StudentRecord, 'id' | 'updatedAt'>[] = [];
+      for (const stRaw of rawStudents) {
+        if (!stRaw || typeof stRaw !== 'object') continue;
+        const parsedSt = sanitizeStudentInput(stRaw as Record<string, unknown>);
+        if (parsedSt.ok) {
+          students.push(parsedSt.data);
+        }
+      }
+
+      safeBatches.push({
+        schoolName,
+        batchName,
+        academicYear,
+        formPaused,
+        teacherInstructions,
+        formFields,
+        template,
+        students,
+      });
+    }
+
+    if (safeCustomers.length === 0 && safeBatches.length === 0) {
+      res.status(400).json({
+        error: 'No valid customer or batch records found inside the backup file.',
+      });
+      return;
+    }
+
+    const tenant = forTenant(req.auth!.user.id);
+    const summary = tenant.restoreBackup({
+      mode,
+      customers: safeCustomers,
+      batches: safeBatches,
+    });
+    res.json(summary);
+  });
 
   // --- F. ISOLATED TEACHER INTAKE PORTAL (/api/portal/:shareToken) ---
   app.get('/api/portal/:shareToken', (req, res) => {

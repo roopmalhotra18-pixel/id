@@ -12,11 +12,22 @@ import { SUPPORT_PHONE } from './defaults';
 import { AuthUser, PlatformPublicStatus, PlatformSettings } from './types';
 
 function readPortalTokenFromUrl(): string | null {
+  const clean = (raw: string | null | undefined): string | null => {
+    if (!raw) return null;
+    const trimmed = raw.trim().replace(/[.,;)\/]+$/, '');
+    return /^[a-zA-Z0-9_-]{6,64}$/.test(trimmed) ? trimmed : null;
+  };
+
   const params = new URLSearchParams(window.location.search);
-  const token = params.get('portal');
-  if (token && /^[a-zA-Z0-9_-]{6,64}$/.test(token)) {
-    return token;
+  const queryToken = clean(params.get('portal'));
+  if (queryToken) return queryToken;
+
+  const pathMatch = window.location.pathname.match(/^\/portal\/([^/?#]+)/i);
+  if (pathMatch) {
+    const pathToken = clean(decodeURIComponent(pathMatch[1]));
+    if (pathToken) return pathToken;
   }
+
   return null;
 }
 
@@ -34,6 +45,7 @@ export default function App() {
         setPlatformStatus({
           allowPublicSignup: true,
           hasSuperAdmin: false,
+          hasUsers: true,
           supportPhone: SUPPORT_PHONE,
           platformNotice: '',
         })
@@ -123,6 +135,7 @@ export default function App() {
       user={currentUser}
       supportPhone={platformStatus.supportPhone || SUPPORT_PHONE}
       platformNotice={platformStatus.platformNotice || ''}
+      onUserUpdated={setCurrentUser}
       onLogout={handleLogout}
       onSessionExpired={handleSessionExpired}
     />
