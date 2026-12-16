@@ -1,29 +1,64 @@
 import React, { useState } from 'react';
-import { Lock, ShieldCheck } from 'lucide-react';
-import { StudioAuthStatus } from '../types';
+import {
+  ArrowLeft,
+  Headphones,
+  Info,
+  Lock,
+  ShieldCheck,
+  UserPlus,
+} from 'lucide-react';
+import { SUPPORT_PHONE } from '../defaults';
+import { AuthUser, PlatformPublicStatus } from '../types';
+import { SupportModal } from './SupportModal';
 
 interface StudioAuthGateProps {
-  status: StudioAuthStatus;
-  onAuthenticated: (token: string, studioName: string) => void;
+  status: PlatformPublicStatus;
+  onAuthenticated: (token: string, user: AuthUser) => void;
 }
+
+type AuthMode = 'login' | 'signup' | 'admin_login' | 'admin_claim';
 
 export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
   status,
   onAuthenticated,
 }) => {
-  const isClaim = status.mode === 'needs_claim';
-  const [studioName, setStudioName] = useState(status.studioName || 'CardCraft Studio');
-  const [passcode, setPasscode] = useState('');
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [fullName, setFullName] = useState('');
+  const [businessName, setBusinessName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
+
+  const supportPhone = status.supportPhone || SUPPORT_PHONE;
+  const isAdminMode = mode === 'admin_login' || mode === 'admin_claim';
+
+  const switchMode = (next: AuthMode) => {
+    setError('');
+    setPassword('');
+    setMode(next);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setBusy(true);
     try {
-      const endpoint = isClaim ? '/api/auth/claim' : '/api/auth/login';
-      const payload = isClaim ? { studioName, passcode } : { passcode };
+      let endpoint = '/api/auth/login';
+      let payload: Record<string, string> = { email, password };
+
+      if (mode === 'signup') {
+        endpoint = '/api/auth/signup';
+        payload = { fullName, businessName, email, password };
+      } else if (mode === 'admin_login') {
+        endpoint = '/api/admin/login';
+        payload = { email, password };
+      } else if (mode === 'admin_claim') {
+        endpoint = '/api/admin/claim';
+        payload = { fullName: fullName || 'Platform Owner', email, password };
+      }
+
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -33,9 +68,9 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
       if (!res.ok) {
         throw new Error(body.error || 'Authentication failed.');
       }
-      onAuthenticated(body.token, body.studioName || studioName);
+      onAuthenticated(body.token, body.user as AuthUser);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to unlock studio.');
+      setError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
       setBusy(false);
     }
@@ -43,83 +78,248 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-6">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-8 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
-        <div className="mb-6">
-          <div className="flex items-center gap-2 text-blue-700 mb-2">
-            {isClaim ? <ShieldCheck className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-            <span className="text-[11px] font-semibold tracking-wider uppercase">
-              {isClaim ? 'First-Run Studio Setup' : 'Editor Workspace Locked'}
-            </span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 font-display">
-            {isClaim ? 'Claim Your CardCraft Studio' : status.studioName}
-          </h1>
-          <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-            {isClaim
-              ? 'Set a private editor passcode so your ID card templates, client batches, and print exports stay strictly separate from shared teacher links.'
-              : 'Enter your editor passcode to manage school batches, design ID cards, and export print sheets.'}
-          </p>
-        </div>
-
-        {error && (
-          <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-            {error}
+      <div className="w-full max-w-md space-y-4">
+        {status.platformNotice && (
+          <div className="px-4 py-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2.5">
+            <Info className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{status.platformNotice}</span>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {isClaim && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Studio / Print House Name
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={80}
-                value={studioName}
-                onChange={(e) => setStudioName(e.target.value)}
-                placeholder="e.g. Apex Identity Press"
-                className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-              />
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
+          {/* Header */}
+          <div className="mb-5">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2 text-blue-700">
+                {isAdminMode ? (
+                  <ShieldCheck className="w-4 h-4" />
+                ) : mode === 'signup' ? (
+                  <UserPlus className="w-4 h-4" />
+                ) : (
+                  <Lock className="w-4 h-4" />
+                )}
+                <span className="text-[11px] font-semibold tracking-wider uppercase">
+                  {mode === 'admin_claim'
+                    ? 'Owner Console First-Time Setup'
+                    : mode === 'admin_login'
+                      ? 'Super-Admin Portal'
+                      : mode === 'signup'
+                        ? 'Create Independent Account'
+                        : 'Private Workspace Sign In'}
+                </span>
+              </div>
+
+              {isAdminMode && (
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1"
+                >
+                  <ArrowLeft className="w-3 h-3" />
+                  User Login
+                </button>
+              )}
+            </div>
+
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 font-display">
+              CardCraft <span className="text-blue-700">Studio</span>
+            </h1>
+            <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+              {isAdminMode
+                ? 'Restricted owner access to manage registered users, global settings, and platform support.'
+                : mode === 'signup'
+                  ? 'Register your own private workspace for Customers, CAF Staff, Inventory, Orders, and ID Card Studio.'
+                  : 'Sign in to access your private business dashboard and ID card studio.'}
+            </p>
+          </div>
+
+          {/* Standard User Tabs */}
+          {!isAdminMode && (
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl mb-5">
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
+                  mode === 'login'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                disabled={!status.allowPublicSignup}
+                onClick={() => switchMode('signup')}
+                className={`h-8 rounded-lg text-xs font-semibold transition-colors disabled:opacity-45 ${
+                  mode === 'signup'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {status.allowPublicSignup ? 'Create Account' : 'Signup Closed'}
+              </button>
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              {isClaim ? 'Create Editor Passcode (min 4 characters)' : 'Editor Passcode'}
-            </label>
-            <input
-              type="password"
-              required
-              minLength={4}
-              maxLength={64}
-              autoFocus
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="Enter passcode"
-              className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-            />
+          {error && (
+            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            {(mode === 'signup' || mode === 'admin_claim') && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Full Name <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={80}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder={mode === 'admin_claim' ? 'Platform Owner Name' : 'e.g. Ananya Verma'}
+                  className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+              </div>
+            )}
+
+            {mode === 'signup' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Company / Print Studio Name
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={businessName}
+                  onChange={(e) => setBusinessName(e.target.value)}
+                  placeholder="e.g. Apex Identity Solutions"
+                  className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {isAdminMode ? 'Admin Email' : 'Email Address'} <span className="text-red-600">*</span>
+              </label>
+              <input
+                type="email"
+                required
+                maxLength={120}
+                autoFocus={mode === 'login' || mode === 'admin_login'}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@company.com"
+                className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Password{' '}
+                {(mode === 'signup' || mode === 'admin_claim') && (
+                  <span className="text-slate-400 font-normal">(min 8 characters)</span>
+                )}
+              </label>
+              <input
+                type="password"
+                required
+                minLength={mode === 'signup' || mode === 'admin_claim' ? 8 : 4}
+                maxLength={72}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full h-10 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+            >
+              {busy
+                ? 'Please wait...'
+                : mode === 'signup'
+                  ? 'Create Private Account'
+                  : mode === 'admin_claim'
+                    ? 'Claim Owner Console'
+                    : mode === 'admin_login'
+                      ? 'Sign In to Owner Console'
+                      : 'Sign In to Dashboard'}
+            </button>
+          </form>
+
+          {/* Admin Mode Switcher */}
+          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px]">
+            {isAdminMode ? (
+              !status.hasSuperAdmin ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    switchMode(mode === 'admin_claim' ? 'admin_login' : 'admin_claim')
+                  }
+                  className="text-blue-700 hover:underline font-medium"
+                >
+                  {mode === 'admin_claim'
+                    ? 'Already have env admin credentials? Sign in'
+                    : 'First time setup? Claim Owner Console'}
+                </button>
+              ) : (
+                <span className="text-slate-400">Protected Super-Admin Session</span>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  switchMode(status.hasSuperAdmin ? 'admin_login' : 'admin_claim')
+                }
+                className="text-slate-500 hover:text-slate-900 font-medium inline-flex items-center gap-1"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-blue-700" />
+                Owner Admin Console
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSupportOpen(true)}
+              className="text-blue-700 hover:underline font-medium inline-flex items-center gap-1"
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              Help &amp; Support
+            </button>
           </div>
 
-          <button
-            type="submit"
-            disabled={busy}
-            className="w-full h-10 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors disabled:opacity-50"
-          >
-            {busy
-              ? 'Verifying...'
-              : isClaim
-                ? 'Claim & Open Editor Studio'
-                : 'Unlock Editor Studio'}
-          </button>
-        </form>
+          <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-500">
+            <span>24/7 Support Helpline</span>
+            <a
+              href={`tel:${supportPhone}`}
+              className="font-mono font-semibold text-slate-800 hover:text-blue-700"
+            >
+              {supportPhone}
+            </a>
+          </div>
+        </div>
       </div>
 
       <footer className="mt-6 text-center text-[11px] text-slate-500">
-        © {new Date().getFullYear()} {status.studioName || 'CardCraft Studio'} · Commercial Identity
-        Card Production Platform · All Rights Reserved
+        &copy; {new Date().getFullYear()} CardCraft Studio · Multi-Tenant SaaS Platform · All Rights Reserved
       </footer>
+
+      {supportOpen && (
+        <SupportModal
+          source="login_gate"
+          schoolName="Account & Studio Support"
+          supportPhone={supportPhone}
+          onClose={() => setSupportOpen(false)}
+        />
+      )}
     </div>
   );
 };

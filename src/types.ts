@@ -183,3 +183,127 @@ export interface StudioAuthStatus {
   authenticated: boolean;
   studioName: string;
 }
+
+export type SupportTicketStatus = 'open' | 'in_progress' | 'resolved';
+export type SupportCategory =
+  | 'portal_help'
+  | 'card_design'
+  | 'bulk_import'
+  | 'print_export'
+  | 'billing_account'
+  | 'other';
+export type SupportSource = 'studio' | 'teacher_portal' | 'login_gate';
+
+export interface SupportTicket {
+  id: string;
+  ticketCode: string;
+  userId?: string;
+  source: SupportSource;
+  schoolName: string;
+  requesterName: string;
+  phoneOrEmail: string;
+  category: SupportCategory;
+  subject: string;
+  message: string;
+  status: SupportTicketStatus;
+  studioNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type UserRole = 'user' | 'super_admin';
+export type UserStatus = 'active' | 'suspended';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  businessName: string;
+  role: UserRole;
+  status: UserStatus;
+  createdAt: string;
+}
+
+export interface PlatformPublicStatus {
+  allowPublicSignup: boolean;
+  hasSuperAdmin: boolean;
+  supportPhone: string;
+  platformNotice: string;
+}
+
+export interface PlatformSettings {
+  allowPublicSignup: boolean;
+  supportPhone: string;
+  platformNotice: string;
+}
+
+export interface CustomerRecord {
+  id: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  company: string;
+  address: string;
+  notes: string;
+  status: 'active' | 'inactive';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffRecord {
+  id: string;
+  userId: string;
+  fullName: string;
+  roleTitle: string;
+  department: string;
+  employeeCode: string;
+  phone: string;
+  email: string;
+  shift: 'morning' | 'evening' | 'full_day';
+  status: 'active' | 'on_leave' | 'inactive';
+  joinedDate: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InventoryRecord {
+  id: string;
+  userId: string;
+  sku: string;
+  itemName: string;
+  category: string;
+  quantity: number;
+  reorderLevel: number;
+  unitPrice: number;
+  supplier: string;
+  status: 'in_stock' | 'low_stock' | 'out_of_stock';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type OrderStatus = 'pending' | 'processing' | 'completed' | 'cancelled';
+
+export interface OrderRecord {
+  id: string;
+  userId: string;
+  orderNumber: string;
+  customerId: string;
+  customerName: string;
+  itemSummary: string;
+  quantity: number;
+  totalAmount: number;
+  status: OrderStatus;
+  dueDate: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminUserSummary extends AuthUser {
+  customerCount: number;
+  staffCount: number;
+  inventoryCount: number;
+  orderCount: number;
+  batchCount: number;
+}

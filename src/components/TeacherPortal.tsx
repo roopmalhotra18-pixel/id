@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   FileDown,
   Globe,
+  Headphones,
   Mic,
   MicOff,
   Pencil,
@@ -15,9 +16,10 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { LANGUAGE_OPTIONS } from '../defaults';
+import { LANGUAGE_OPTIONS, SUPPORT_PHONE } from '../defaults';
 import { StudentRecord, SupportedLanguage, TeacherPortalBatchData } from '../types';
 import { compressImageFile } from '../utils/imageHelper';
+import { SupportModal } from './SupportModal';
 
 interface TeacherPortalProps {
   shareToken: string;
@@ -357,6 +359,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [supportOpen, setSupportOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -857,6 +860,14 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                 ))}
               </select>
             </div>
+            <button
+              type="button"
+              onClick={() => setSupportOpen(true)}
+              className="h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              Support
+            </button>
             <button
               type="button"
               onClick={fetchPortalData}
@@ -1361,10 +1372,39 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
         </section>
       </main>
 
-      <footer className="bg-white border-t border-slate-200 py-3 px-6 text-center text-[11px] text-slate-500">
-        © {new Date().getFullYear()} {data.schoolName} · Official Student Intake Portal · Powered
-        by CardCraft Studio · All Rights Reserved
+      <footer className="bg-white border-t border-slate-200 py-3 px-6 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+        <span>
+          © {new Date().getFullYear()} {data.schoolName} · Official Student Intake Portal · Powered
+          by CardCraft Studio · All Rights Reserved
+        </span>
+        <div className="flex items-center gap-3">
+          <span>
+            Support Helpline:{' '}
+            <a
+              href={`tel:${SUPPORT_PHONE}`}
+              className="font-mono font-semibold text-slate-800 hover:text-blue-700"
+            >
+              {SUPPORT_PHONE}
+            </a>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSupportOpen(true)}
+            className="text-blue-700 hover:underline font-medium"
+          >
+            Contact Support
+          </button>
+        </div>
       </footer>
+
+      {supportOpen && (
+        <SupportModal
+          source="teacher_portal"
+          schoolName={data.schoolName}
+          shareToken={shareToken}
+          onClose={() => setSupportOpen(false)}
+        />
+      )}
 
       {/* Live Camera Capture Modal */}
       {cameraOpen && (

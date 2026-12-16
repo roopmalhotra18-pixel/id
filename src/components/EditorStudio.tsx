@@ -4,26 +4,38 @@ import {
   ChevronRight,
   Download,
   FileDown,
-  Lock,
+  Info,
+  LogOut,
+  Package,
   Pencil,
   Plus,
   Printer,
   RefreshCw,
   Search,
   Share2,
+  ShoppingCart,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { createDefaultTemplate } from '../defaults';
 import {
+  AuthUser,
   CardElementId,
   CardTemplateConfig,
+  CustomerRecord,
   ElementStyle,
   FormFieldsConfig,
+  InventoryRecord,
+  OrderRecord,
   SchoolBatch,
+  StaffRecord,
   StudentRecord,
+  SupportTicket,
+  SupportTicketStatus,
   TextAlign,
 } from '../types';
 import { compressImageFile, renderCardToPngDataUrl } from '../utils/imageHelper';
@@ -31,18 +43,37 @@ import { DesignInspector, InspectorTab } from './DesignInspector';
 import { FormattingRibbon } from './FormattingRibbon';
 import { IdCardPreview } from './IdCardPreview';
 import { ImportWorkspace } from './ImportWorkspace';
+import {
+  CustomersWorkspace,
+  InventoryWorkspace,
+  OrdersWorkspace,
+  StaffWorkspace,
+} from './OperationsWorkspaces';
 import { PrintSheetModal } from './PrintSheetModal';
 import { ShareModal } from './ShareModal';
+import { SupportDeskWorkspace } from './SupportDeskWorkspace';
+import { SupportModal } from './SupportModal';
 import { TeacherPortal } from './TeacherPortal';
 
 interface EditorStudioProps {
   token: string;
-  studioName: string;
-  onLockStudio: () => void;
+  user: AuthUser;
+  supportPhone: string;
+  platformNotice: string;
+  onLogout: () => void;
   onSessionExpired: () => void;
 }
 
-type StudioTab = 'overview' | 'import' | 'students' | 'studio';
+type StudioTab =
+  | 'overview'
+  | 'customers'
+  | 'staff'
+  | 'inventory'
+  | 'orders'
+  | 'studio'
+  | 'students'
+  | 'import'
+  | 'support';
 
 const SAMPLE_PREVIEW_STUDENT: StudentRecord = {
   id: 'preview_sample',
@@ -62,22 +93,35 @@ const SAMPLE_PREVIEW_STUDENT: StudentRecord = {
 
 export const EditorStudio: React.FC<EditorStudioProps> = ({
   token,
-  studioName,
-  onLockStudio,
+  user,
+  supportPhone,
+  platformNotice,
+  onLogout,
   onSessionExpired,
 }) => {
+  const studioName = user.businessName || user.fullName;
   const [batches, setBatches] = useState<SchoolBatch[]>([]);
   const [activeBatchId, setActiveBatchId] = useState<string>('');
   const [loading, setLoading] = useState(true);
-  const [workspaceView, setWorkspaceView] = useState<StudioTab>('studio');
+  const [workspaceView, setWorkspaceView] = useState<StudioTab>('overview');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('background');
   const [selectedElement, setSelectedElement] = useState<CardElementId>('studentName');
   const [activeStudentId, setActiveStudentId] = useState<string>('');
   const [cardScale, setCardScale] = useState<number>(1);
   const [undoStack, setUndoStack] = useState<CardTemplateConfig[]>([]);
 
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [staff, setStaff] = useState<StaffRecord[]>([]);
+  const [inventory, setInventory] = useState<InventoryRecord[]>([]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [opsLoading, setOpsLoading] = useState(true);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+
   const [shareOpen, setShareOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+  const [ticketsLoading, setTicketsLoading] = useState(false);
   const [teacherPreviewToken, setTeacherPreviewToken] = useState<string | null>(null);
 
   const [creatingBatch, setCreatingBatch] = useState(false);
@@ -149,18 +193,228 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     [authHeaders, onSessionExpired, activeBatchId]
   );
 
+  const fetchSupportTickets = useCallback(
+    async (silent = false) => {
+      if (!silent) setTicketsLoading(true);
+      try {
+        const res = await fetch('/api/studio/support/tickets', { headers: authHeaders });
+        if (res.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        if (res.ok) {
+          const body = await res.json();
+          setSupportTickets(body.tickets || []);
+        }
+      } finally {
+        if (!silent) setTicketsLoading(false);
+      }
+    },
+    [authHeaders, onSessionExpired]
+  );
+
+  const fetchOperationsData = useCallback(
+    async (silent = false) => {
+      if (!silent) setOpsLoading(true);
+      try {
+        const [custRes, staffRes, invRes, ordRes] = await Promise.all([
+          fetch('/api/customers', { headers: authHeaders }),
+          fetch('/api/staff', { headers: authHeaders }),
+          fetch('/api/inventory', { headers: authHeaders }),
+          fetch('/api/orders', { headers: authHeaders }),
+        ]);
+        if (
+          custRes.status === 401 ||
+          staffRes.status === 401 ||
+          invRes.status === 401 ||
+          ordRes.status === 401
+        ) {
+          onSessionExpired();
+          return;
+        }
+        const [custData, staffData, invData, ordData] = await Promise.all([
+          custRes.ok ? custRes.json() : { customers: [] },
+          staffRes.ok ? staffRes.json() : { staff: [] },
+          invRes.ok ? invRes.json() : { items: [] },
+          ordRes.ok ? ordRes.json() : { orders: [] },
+        ]);
+        setCustomers(custData.customers || []);
+        setStaff(staffData.staff || []);
+        setInventory(invData.items || []);
+        setOrders(ordData.orders || []);
+      } finally {
+        if (!silent) setOpsLoading(false);
+      }
+    },
+    [authHeaders, onSessionExpired]
+  );
+
   useEffect(() => {
     fetchBatches();
-  }, [fetchBatches]);
+    fetchSupportTickets();
+    fetchOperationsData();
+  }, [fetchBatches, fetchSupportTickets, fetchOperationsData]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         fetchBatches(true);
+        fetchSupportTickets(true);
+        fetchOperationsData(true);
       }
     }, 10000);
     return () => window.clearInterval(interval);
-  }, [fetchBatches]);
+  }, [fetchBatches, fetchSupportTickets, fetchOperationsData]);
+
+  const apiMutate = useCallback(
+    async <T,>(url: string, method: 'POST' | 'PATCH' | 'DELETE', payload?: unknown): Promise<T> => {
+      const res = await fetch(url, {
+        method,
+        headers: authHeaders,
+        body: payload !== undefined ? JSON.stringify(payload) : undefined,
+      });
+      if (res.status === 401) {
+        onSessionExpired();
+        throw new Error('Session expired. Please sign in again.');
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Request failed.');
+      }
+      return data as T;
+    },
+    [authHeaders, onSessionExpired]
+  );
+
+  const handleCreateCustomer = async (
+    payload: Omit<CustomerRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const data = await apiMutate<{ customer: CustomerRecord }>('/api/customers', 'POST', payload);
+    setCustomers((prev) => [data.customer, ...prev]);
+  };
+
+  const handleUpdateCustomer = async (
+    id: string,
+    payload: Omit<CustomerRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const data = await apiMutate<{ customer: CustomerRecord }>(
+      `/api/customers/${encodeURIComponent(id)}`,
+      'PATCH',
+      payload
+    );
+    setCustomers((prev) => prev.map((c) => (c.id === id ? data.customer : c)));
+  };
+
+  const handleDeleteCustomer = async (id: string) => {
+    await apiMutate(`/api/customers/${encodeURIComponent(id)}`, 'DELETE');
+    setCustomers((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const handleCreateStaff = async (
+    payload: Omit<StaffRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const data = await apiMutate<{ member: StaffRecord }>('/api/staff', 'POST', payload);
+    setStaff((prev) => [data.member, ...prev]);
+  };
+
+  const handleUpdateStaff = async (
+    id: string,
+    payload: Omit<StaffRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const data = await apiMutate<{ member: StaffRecord }>(
+      `/api/staff/${encodeURIComponent(id)}`,
+      'PATCH',
+      payload
+    );
+    setStaff((prev) => prev.map((m) => (m.id === id ? data.member : m)));
+  };
+
+  const handleDeleteStaff = async (id: string) => {
+    await apiMutate(`/api/staff/${encodeURIComponent(id)}`, 'DELETE');
+    setStaff((prev) => prev.filter((m) => m.id !== id));
+  };
+
+  const handleCreateInventory = async (
+    payload: Omit<InventoryRecord, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const data = await apiMutate<{ item: InventoryRecord }>('/api/inventory', 'POST', payload);
+    setInventory((prev) => [data.item, ...prev]);
+  };
+
+  const handleUpdateInventory = async (
+    id: string,
+    payload: Omit<InventoryRecord, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const data = await apiMutate<{ item: InventoryRecord }>(
+      `/api/inventory/${encodeURIComponent(id)}`,
+      'PATCH',
+      payload
+    );
+    setInventory((prev) => prev.map((i) => (i.id === id ? data.item : i)));
+  };
+
+  const handleDeleteInventory = async (id: string) => {
+    await apiMutate(`/api/inventory/${encodeURIComponent(id)}`, 'DELETE');
+    setInventory((prev) => prev.filter((i) => i.id !== id));
+  };
+
+  const handleCreateOrder = async (
+    payload: Omit<OrderRecord, 'id' | 'userId' | 'orderNumber' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const data = await apiMutate<{ order: OrderRecord }>('/api/orders', 'POST', payload);
+    setOrders((prev) => [data.order, ...prev]);
+  };
+
+  const handleUpdateOrder = async (
+    id: string,
+    payload: Omit<OrderRecord, 'id' | 'userId' | 'orderNumber' | 'createdAt' | 'updatedAt'>
+  ) => {
+    const data = await apiMutate<{ order: OrderRecord }>(
+      `/api/orders/${encodeURIComponent(id)}`,
+      'PATCH',
+      payload
+    );
+    setOrders((prev) => prev.map((o) => (o.id === id ? data.order : o)));
+  };
+
+  const handleDeleteOrder = async (id: string) => {
+    await apiMutate(`/api/orders/${encodeURIComponent(id)}`, 'DELETE');
+    setOrders((prev) => prev.filter((o) => o.id !== id));
+  };
+
+  const handleUpdateSupportTicket = async (
+    ticketId: string,
+    patch: { status?: SupportTicketStatus; studioNote?: string }
+  ) => {
+    const res = await fetch(`/api/studio/support/tickets/${encodeURIComponent(ticketId)}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify(patch),
+    });
+    if (res.status === 401) {
+      onSessionExpired();
+      return;
+    }
+    if (res.ok) {
+      const body = await res.json();
+      const updated = body.ticket as SupportTicket;
+      setSupportTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    }
+  };
+
+  const handleDeleteSupportTicket = async (ticketId: string) => {
+    const res = await fetch(`/api/studio/support/tickets/${encodeURIComponent(ticketId)}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    if (res.status === 401) {
+      onSessionExpired();
+      return;
+    }
+    if (res.ok) {
+      setSupportTickets((prev) => prev.filter((t) => t.id !== ticketId));
+    }
+  };
 
   const activeBatch = useMemo(
     () => batches.find((b) => b.id === activeBatchId) || batches[0] || null,
@@ -546,31 +800,52 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     );
   }
 
-  const navTabs: { id: StudioTab; label: string }[] = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'import', label: 'Import & Data' },
-    { id: 'students', label: `Students (${activeBatch?.students.length || 0})` },
-    { id: 'studio', label: 'Card Studio' },
+  const openTicketsCount = supportTickets.filter((t) => t.status !== 'resolved').length;
+  const isCardSuiteView =
+    workspaceView === 'studio' || workspaceView === 'students' || workspaceView === 'import';
+
+  const primaryNavTabs: { id: StudioTab; label: string; isActive: (v: StudioTab) => boolean }[] = [
+    { id: 'overview', label: 'Dashboard', isActive: (v) => v === 'overview' },
+    { id: 'customers', label: 'Customers', isActive: (v) => v === 'customers' },
+    { id: 'staff', label: 'CAF Staff', isActive: (v) => v === 'staff' },
+    { id: 'inventory', label: 'Inventory', isActive: (v) => v === 'inventory' },
+    { id: 'orders', label: 'Orders', isActive: (v) => v === 'orders' },
+    {
+      id: 'studio',
+      label: 'Card Studio',
+      isActive: (v) => v === 'studio' || v === 'students' || v === 'import',
+    },
+    {
+      id: 'support',
+      label: openTicketsCount > 0 ? `Support (${openTicketsCount})` : 'Support',
+      isActive: (v) => v === 'support',
+    },
   ];
 
   return (
     <div className="min-h-screen h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col overflow-hidden">
       {/* 3-Zone Daylight Slate & Royal Cobalt Top Bar */}
-      <header className="no-print h-14 bg-white border-b border-slate-200 px-5 flex items-center justify-between gap-6 shrink-0">
+      <header className="no-print h-14 bg-white border-b border-slate-200 px-5 flex items-center justify-between gap-4 shrink-0">
         {/* Zone 1: Brand Wordmark */}
-        <span className="text-lg font-bold tracking-tight text-slate-900 font-display whitespace-nowrap shrink-0">
-          CardCraft <span className="text-blue-700">Studio</span>
-        </span>
+        <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+          <span className="text-lg font-bold tracking-tight text-slate-900 font-display whitespace-nowrap">
+            CardCraft <span className="text-blue-700">Studio</span>
+          </span>
+          <span className="hidden xl:inline text-xs text-slate-400">·</span>
+          <span className="hidden xl:inline text-xs font-medium text-slate-600 truncate max-w-[140px]">
+            {user.fullName}
+          </span>
+        </div>
 
         {/* Zone 2: Primary Navigation Tabs */}
-        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium">
-          {navTabs.map((tab) => (
+        <nav className="hidden lg:flex items-center gap-5 text-sm font-medium">
+          {primaryNavTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setWorkspaceView(tab.id)}
               className={`py-4 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                workspaceView === tab.id
+                tab.isActive(workspaceView)
                   ? 'border-slate-900 text-slate-900 font-semibold'
                   : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
@@ -580,12 +855,16 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           ))}
         </nav>
 
-        {/* Zone 3: Studio Actions */}
+        {/* Zone 3: Studio Actions & Logout */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => fetchBatches(true)}
-            title="Sync teacher submissions"
+            onClick={() => {
+              fetchBatches(true);
+              fetchSupportTickets(true);
+              fetchOperationsData(true);
+            }}
+            title="Sync all records"
             className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-medium text-slate-600 hover:text-slate-900 items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <RefreshCw className="w-3.5 h-3.5 text-blue-700" />
@@ -595,7 +874,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             type="button"
             disabled={!activeBatch}
             onClick={() => setShareOpen(true)}
-            className="h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
+            className="hidden xl:inline-flex h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-700 items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
           >
             <Share2 className="w-3.5 h-3.5" />
             Share Teacher Form
@@ -604,57 +883,97 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             type="button"
             disabled={!activeBatch}
             onClick={() => setPrintOpen(true)}
-            className="h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
+            className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
           >
             <Printer className="w-3.5 h-3.5" />
-            Export &amp; Print
+            <span className="hidden sm:inline">Export &amp; Print</span>
           </button>
           <button
             type="button"
-            onClick={onLockStudio}
-            title="Lock Studio"
-            className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs text-slate-500 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            onClick={onLogout}
+            title={`Sign out (${user.email})`}
+            className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
-            <Lock className="w-3.5 h-3.5" />
+            <LogOut className="w-3.5 h-3.5 text-slate-500" />
+            <span className="hidden sm:inline">Logout</span>
           </button>
         </div>
       </header>
 
       {/* Mobile / Tablet Navigation & Batch Strip */}
       <div className="no-print lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <select
-          aria-label="Select school batch"
-          value={activeBatch?.id || ''}
-          onChange={(e) => setActiveBatchId(e.target.value)}
-          className="h-8 px-2 rounded border border-slate-200 bg-white text-xs font-medium text-slate-900 max-w-[175px]"
-        >
-          {batches.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.schoolName} ({b.students.length})
-            </option>
-          ))}
-        </select>
+        {isCardSuiteView && (
+          <select
+            aria-label="Select school batch"
+            value={activeBatch?.id || ''}
+            onChange={(e) => setActiveBatchId(e.target.value)}
+            className="h-8 px-2 rounded border border-slate-200 bg-white text-xs font-medium text-slate-900 max-w-[165px]"
+          >
+            {batches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.schoolName} ({b.students.length})
+              </option>
+            ))}
+          </select>
+        )}
         <div className="flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg overflow-x-auto">
-          {navTabs.map((tab) => (
+          {primaryNavTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setWorkspaceView(tab.id)}
               className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap ${
-                workspaceView === tab.id
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600'
+                tab.isActive(workspaceView) ? 'bg-slate-900 text-white' : 'text-slate-600'
               }`}
             >
-              {tab.id === 'import' ? 'Import' : tab.id === 'studio' ? 'Studio' : tab.label}
+              {tab.label}
             </button>
           ))}
         </div>
       </div>
 
+      {/* Card Studio Sub-Navigation Strip */}
+      {isCardSuiteView && (
+        <div className="no-print bg-slate-50 border-b border-slate-200 px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                { id: 'studio', label: 'Card Designer' },
+                { id: 'students', label: `Students Roster (${activeBatch?.students.length || 0})` },
+                { id: 'import', label: 'Import & Data' },
+              ] as const
+            ).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setWorkspaceView(sub.id)}
+                className={`h-7 px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                  workspaceView === sub.id
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                }`}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+          {activeBatch && (
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="xl:hidden h-7 px-2.5 rounded-md border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 inline-flex items-center gap-1"
+            >
+              <Share2 className="w-3 h-3" />
+              Share Teacher Form
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Main Studio Body */}
       <div className="no-print flex-1 flex min-h-0 overflow-hidden">
-        {/* Left Sidebar: School Batches & Preview Switcher */}
+        {/* Left Sidebar: School Batches & Preview Switcher (shown in Card Studio suite) */}
+        {isCardSuiteView && (
         <aside className="w-64 bg-white border-r border-slate-200 flex-col shrink-0 hidden md:flex">
           <div className="p-3.5 border-b border-slate-200 flex items-center justify-between">
             <div className="min-w-0">
@@ -815,33 +1134,93 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             </div>
           )}
         </aside>
+        )}
 
         {/* Center Main Content */}
-        {!activeBatch ? (
-          <main className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500 bg-[#F8FAFC]">
-            Create or select a school batch to start designing ID cards.
-          </main>
+        {workspaceView === 'customers' ? (
+          <CustomersWorkspace
+            customers={customers}
+            loading={opsLoading}
+            onCreate={handleCreateCustomer}
+            onUpdate={handleUpdateCustomer}
+            onDelete={handleDeleteCustomer}
+          />
+        ) : workspaceView === 'staff' ? (
+          <StaffWorkspace
+            staff={staff}
+            loading={opsLoading}
+            onCreate={handleCreateStaff}
+            onUpdate={handleUpdateStaff}
+            onDelete={handleDeleteStaff}
+          />
+        ) : workspaceView === 'inventory' ? (
+          <InventoryWorkspace
+            items={inventory}
+            loading={opsLoading}
+            onCreate={handleCreateInventory}
+            onUpdate={handleUpdateInventory}
+            onDelete={handleDeleteInventory}
+          />
+        ) : workspaceView === 'orders' ? (
+          <OrdersWorkspace
+            orders={orders}
+            customers={customers}
+            loading={opsLoading}
+            onCreate={handleCreateOrder}
+            onUpdate={handleUpdateOrder}
+            onDelete={handleDeleteOrder}
+          />
+        ) : workspaceView === 'support' ? (
+          <SupportDeskWorkspace
+            tickets={supportTickets}
+            loading={ticketsLoading}
+            onUpdateTicket={handleUpdateSupportTicket}
+            onDeleteTicket={handleDeleteSupportTicket}
+            onOpenNewTicketModal={() => setSupportModalOpen(true)}
+          />
         ) : workspaceView === 'overview' ? (
-          /* 1. OVERVIEW VIEW */
+          /* 1. PERSONALIZED MULTI-USER DASHBOARD OVERVIEW */
           <main className="flex-1 overflow-y-auto p-6 bg-[#F8FAFC]">
-            <div className="max-w-5xl mx-auto space-y-6">
-              <div className="flex flex-wrap items-end justify-between gap-4">
-                <div>
-                  <h1 className="text-2xl font-bold text-slate-900 font-display">
-                    {activeBatch.schoolName}
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {activeBatch.batchName} · Session {activeBatch.academicYear}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
+            <div className="max-w-6xl mx-auto space-y-6">
+              {platformNotice && !noticeDismissed && (
+                <div className="px-4 py-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Info className="w-4 h-4 text-blue-700 shrink-0" />
+                    <span>{platformNotice}</span>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setShareOpen(true)}
-                    className="h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                    onClick={() => setNoticeDismissed(true)}
+                    className="text-blue-700 hover:text-blue-950"
                   >
-                    Send Teacher Portal Link
+                    <X className="w-3.5 h-3.5" />
                   </button>
+                </div>
+              )}
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-700">
+                    Private Account Workspace · <span className="font-mono">{user.id}</span>
+                  </div>
+                  <h1 className="text-2xl font-bold text-slate-900 font-display mt-1">
+                    Welcome, {user.fullName}
+                  </h1>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {studioName} · All customers, CAF staff, inventory, orders, and ID batches shown
+                    here are strictly private to your account ({user.email}).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeBatch && (
+                    <button
+                      type="button"
+                      onClick={() => setShareOpen(true)}
+                      className="h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                    >
+                      Send Teacher Portal Link
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setWorkspaceView('studio')}
@@ -852,126 +1231,190 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
                 </div>
               </div>
 
-              {/* KPI Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+              {/* Unified SaaS KPI Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('customers')}
+                  className="bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
+                >
+                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+                    <span>Customers</span>
+                    <Users className="w-3.5 h-3.5 text-blue-700" />
+                  </div>
+                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-2">
+                    {customers.length}
+                  </div>
+                  <div className="text-[11px] text-blue-700 font-medium mt-1">Manage directory</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('staff')}
+                  className="bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
+                >
+                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+                    <span>CAF Staff</span>
+                    <UserCheck className="w-3.5 h-3.5 text-blue-700" />
+                  </div>
+                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-2">
+                    {staff.length}
+                  </div>
+                  <div className="text-[11px] text-blue-700 font-medium mt-1">Team &amp; shifts</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('inventory')}
+                  className="bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
+                >
+                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+                    <span>Inventory SKUs</span>
+                    <Package className="w-3.5 h-3.5 text-blue-700" />
+                  </div>
+                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-2">
+                    {inventory.length}
+                  </div>
+                  <div className="text-[11px] text-amber-600 font-medium mt-1 tabular-nums">
+                    {inventory.filter((i) => i.status !== 'in_stock').length} low/out alerts
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('orders')}
+                  className="bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
+                >
+                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+                    <span>Orders</span>
+                    <ShoppingCart className="w-3.5 h-3.5 text-blue-700" />
+                  </div>
+                  <div className="text-3xl font-bold text-blue-700 font-display tabular-nums mt-2">
+                    {orders.length}
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-medium mt-1 tabular-nums">
+                    {orders.filter((o) => o.status === 'pending' || o.status === 'processing').length}{' '}
+                    in progress
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('students')}
+                  className="col-span-2 lg:col-span-1 bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
+                >
                   <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    School Batches
+                    ID Card Records
                   </div>
-                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-1">
-                    {batches.length}
-                  </div>
-                </div>
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-                  <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    Batch Students
-                  </div>
-                  <div className="text-3xl font-bold text-blue-700 font-display tabular-nums mt-1">
-                    {activeBatch.students.length}
-                  </div>
-                </div>
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-                  <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    Studio Total Records
-                  </div>
-                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-1">
+                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-2">
                     {studioTotals.totalStudents}
                   </div>
-                </div>
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-                  <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    Portraits Ready
+                  <div className="text-[11px] text-slate-500 font-medium mt-1 tabular-nums">
+                    {batches.length} {batches.length === 1 ? 'batch' : 'batches'} ·{' '}
+                    {studioTotals.totalWithPhoto} photos
                   </div>
-                  <div className="text-3xl font-bold text-blue-700 font-display tabular-nums mt-1">
-                    {activeBatch.students.filter((s) => Boolean(s.photoUrl)).length}
-                    <span className="text-sm font-normal text-slate-400">
-                      /{activeBatch.students.length}
-                    </span>
-                  </div>
-                </div>
+                </button>
               </div>
 
-              {/* Two-Role Workflow Summary */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-1.5">
-                  <div className="text-xs font-semibold text-blue-700">
-                    1 · Isolated Teacher Intake
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Recent Orders */}
+                <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <h2 className="text-sm font-semibold text-slate-900 font-display">
+                      Recent Orders
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceView('orders')}
+                      className="text-xs font-semibold text-blue-700 hover:underline"
+                    >
+                      View All Orders
+                    </button>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Teachers open their shared link and see only the student data form, submitted
-                    count, and edit controls—zero access to ID card layouts.
-                  </p>
-                </div>
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-1.5">
-                  <div className="text-xs font-semibold text-blue-700">
-                    2 · Live Sync &amp; Bulk Import
-                  </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Teacher submissions appear automatically here, or import Excel/CSV spreadsheets
-                    and photo ZIP archives matched by Roll Number.
-                  </p>
-                </div>
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-1.5">
-                  <div className="text-xs font-semibold text-blue-700">
-                    3 · 300-DPI Print Production
-                  </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Format fonts, backgrounds, crests, and copyright watermarks in Card Studio,
-                    then export class ZIPs or millimeter-accurate A4 &amp; CR80 PDFs.
-                  </p>
-                </div>
-              </div>
-
-              {/* Latest Incoming Entries */}
-              <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-900 font-display">
-                    Recent Submissions in {activeBatch.schoolName}
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceView('students')}
-                    className="text-xs font-semibold text-blue-700 hover:underline"
-                  >
-                    Manage Full Roster
-                  </button>
-                </div>
-                {activeBatch.students.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500">
-                    No entries received yet. Share the Teacher Portal link or import an Excel sheet.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {activeBatch.students.slice(0, 6).map((st) => (
-                      <div
-                        key={st.id}
-                        className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900 truncate">
-                            {st.fullName}
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                            {st.className} · {st.rollNumber}
-                            {st.submittedBy ? ` · Submitted by ${st.submittedBy}` : ''}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveStudentId(st.id);
-                            setWorkspaceView('studio');
-                          }}
-                          className="h-7 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 shrink-0"
+                  {orders.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      No orders created yet. Open Order Management to log your first print job.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {orders.slice(0, 5).map((o) => (
+                        <div
+                          key={o.id}
+                          className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50"
                         >
-                          Preview Card
-                        </button>
-                      </div>
-                    ))}
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {o.orderNumber} · {o.customerName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {o.itemSummary} · Qty {o.quantity}
+                            </div>
+                          </div>
+                          <span className="text-xs font-semibold capitalize text-blue-700 shrink-0">
+                            {o.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Recent Teacher / Student Submissions */}
+                <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <h2 className="text-sm font-semibold text-slate-900 font-display">
+                      {activeBatch
+                        ? `Recent ID Entries · ${activeBatch.schoolName}`
+                        : 'ID Card Batches'}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceView('students')}
+                      className="text-xs font-semibold text-blue-700 hover:underline"
+                    >
+                      Manage Roster
+                    </button>
                   </div>
-                )}
+                  {!activeBatch || activeBatch.students.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      No student ID entries yet. Open Card Studio to import data or share a teacher link.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {activeBatch.students.slice(0, 5).map((st) => (
+                        <div
+                          key={st.id}
+                          className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {st.fullName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                              {st.className} · {st.rollNumber}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveStudentId(st.id);
+                              setWorkspaceView('studio');
+                            }}
+                            className="h-7 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 shrink-0"
+                          >
+                            Preview Card
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
+          </main>
+        ) : !activeBatch ? (
+          <main className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500 bg-[#F8FAFC]">
+            Create or select a school batch in the left sidebar to start designing ID cards.
           </main>
         ) : workspaceView === 'import' ? (
           /* 2. IMPORT & DATA VIEW */
@@ -1389,14 +1832,33 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         )}
       </div>
 
-      {/* Platform Copyright Bar */}
+      {/* Platform Copyright & Support Footer Bar */}
       <footer className="no-print h-7 bg-white border-t border-slate-200 px-5 flex items-center justify-between text-[11px] text-slate-500 shrink-0">
-        <span>
-          &copy; {new Date().getFullYear()} {studioName} · CardCraft Studio · All Rights Reserved
+        <span className="truncate">
+          &copy; {new Date().getFullYear()} {studioName} · CardCraft Studio · Account{' '}
+          <span className="font-mono">{user.id}</span>
         </span>
-        <span className="hidden sm:inline text-slate-400">
-          Commercial ID Production &amp; Print Platform
-        </span>
+        <div className="flex items-center gap-3 shrink-0">
+          <span>
+            Support:{' '}
+            <a
+              href={`tel:${supportPhone}`}
+              className="font-mono font-semibold text-slate-700 hover:text-blue-700"
+            >
+              {supportPhone}
+            </a>
+          </span>
+          <span aria-hidden="true" className="hidden sm:inline text-slate-300">
+            ·
+          </span>
+          <button
+            type="button"
+            onClick={() => setSupportModalOpen(true)}
+            className="text-blue-700 hover:underline font-medium"
+          >
+            Helpdesk
+          </button>
+        </div>
       </footer>
 
       {/* Edit / Fix Student Modal */}
@@ -1571,6 +2033,18 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
       {/* Print / Batch Export Modal */}
       {printOpen && activeBatch && (
         <PrintSheetModal batch={activeBatch} onClose={() => setPrintOpen(false)} />
+      )}
+
+      {/* Customer Support Modal */}
+      {supportModalOpen && (
+        <SupportModal
+          source="studio"
+          schoolName={activeBatch?.schoolName || studioName}
+          authToken={token}
+          supportPhone={supportPhone}
+          onClose={() => setSupportModalOpen(false)}
+          onTicketCreated={() => fetchSupportTickets(true)}
+        />
       )}
     </div>
   );

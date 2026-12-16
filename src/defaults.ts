@@ -8,6 +8,9 @@ import {
   SupportedLanguage,
 } from './types';
 
+export const SUPPORT_PHONE = '6264514281';
+export const SUPPORT_HOURS = 'Mon–Sat · 9:00 AM – 8:00 PM';
+
 export const STUDIO_FONT_OPTIONS = [
   { label: 'Plus Jakarta Sans', value: '"Plus Jakarta Sans", sans-serif' },
   { label: 'Playfair Display', value: '"Playfair Display", serif' },

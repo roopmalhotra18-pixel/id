@@ -3,11 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AdminDashboard } from './components/AdminDashboard';
 import { EditorStudio } from './components/EditorStudio';
 import { StudioAuthGate } from './components/StudioAuthGate';
 import { TeacherPortal } from './components/TeacherPortal';
-import { StudioAuthStatus } from './types';
+import { SUPPORT_PHONE } from './defaults';
+import { AuthUser, PlatformPublicStatus, PlatformSettings } from './types';
 
 function readPortalTokenFromUrl(): string | null {
   const params = new URLSearchParams(window.location.search);
@@ -21,29 +23,58 @@ function readPortalTokenFromUrl(): string | null {
 export default function App() {
   const [portalToken] = useState<string | null>(() => readPortalTokenFromUrl());
   const [authToken, setAuthToken] = useState<string | null>(null);
-  const [authStatus, setAuthStatus] = useState<StudioAuthStatus | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [platformStatus, setPlatformStatus] = useState<PlatformPublicStatus | null>(null);
 
-  useEffect(() => {
-    // Strictly skip Editor auth check when opened as a Teacher Portal link
-    if (portalToken) return;
+  const loadPlatformStatus = useCallback(() => {
     fetch('/api/auth/status')
       .then((r) => r.json())
-      .then((data: StudioAuthStatus) => setAuthStatus(data))
+      .then((data: PlatformPublicStatus) => setPlatformStatus(data))
       .catch(() =>
-        setAuthStatus({
-          mode: 'locked',
-          authenticated: false,
-          studioName: 'CardCraft Studio',
+        setPlatformStatus({
+          allowPublicSignup: true,
+          hasSuperAdmin: false,
+          supportPhone: SUPPORT_PHONE,
+          platformNotice: '',
         })
       );
-  }, [portalToken]);
+  }, []);
+
+  useEffect(() => {
+    // Strictly skip auth status check when opened as an isolated Teacher Portal link
+    if (portalToken) return;
+    loadPlatformStatus();
+  }, [portalToken, loadPlatformStatus]);
+
+  const handleLogout = useCallback(async () => {
+    const tok = authToken;
+    setAuthToken(null);
+    setCurrentUser(null);
+    if (tok) {
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${tok}` },
+        });
+      } catch {
+        // ignore network error on logout
+      }
+    }
+    loadPlatformStatus();
+  }, [authToken, loadPlatformStatus]);
+
+  const handleSessionExpired = useCallback(() => {
+    setAuthToken(null);
+    setCurrentUser(null);
+    loadPlatformStatus();
+  }, [loadPlatformStatus]);
 
   // Completely isolated Teacher Portal experience
   if (portalToken) {
     return <TeacherPortal shareToken={portalToken} />;
   }
 
-  if (!authStatus) {
+  if (!platformStatus) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
         <div className="text-xs font-medium text-slate-500">Loading CardCraft Studio...</div>
@@ -51,16 +82,37 @@ export default function App() {
     );
   }
 
-  if (!authToken) {
+  if (!authToken || !currentUser) {
     return (
       <StudioAuthGate
-        status={authStatus}
-        onAuthenticated={(token, studioName) => {
+        status={platformStatus}
+        onAuthenticated={(token, user) => {
           setAuthToken(token);
-          setAuthStatus((prev) =>
-            prev ? { ...prev, mode: 'locked', authenticated: true, studioName } : prev
+          setCurrentUser(user);
+        }}
+      />
+    );
+  }
+
+  if (currentUser.role === 'super_admin') {
+    return (
+      <AdminDashboard
+        token={authToken}
+        adminUser={currentUser}
+        onSettingsUpdated={(updated: PlatformSettings) => {
+          setPlatformStatus((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  allowPublicSignup: updated.allowPublicSignup,
+                  supportPhone: updated.supportPhone,
+                  platformNotice: updated.platformNotice,
+                }
+              : prev
           );
         }}
+        onLogout={handleLogout}
+        onSessionExpired={handleSessionExpired}
       />
     );
   }
@@ -68,9 +120,11 @@ export default function App() {
   return (
     <EditorStudio
       token={authToken}
-      studioName={authStatus.studioName}
-      onLockStudio={() => setAuthToken(null)}
-      onSessionExpired={() => setAuthToken(null)}
+      user={currentUser}
+      supportPhone={platformStatus.supportPhone || SUPPORT_PHONE}
+      platformNotice={platformStatus.platformNotice || ''}
+      onLogout={handleLogout}
+      onSessionExpired={handleSessionExpired}
     />
   );
 }
