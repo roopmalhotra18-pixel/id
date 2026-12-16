@@ -251,59 +251,7 @@ export interface CustomerRecord {
   updatedAt: string;
 }
 
-export interface StaffRecord {
-  id: string;
-  userId: string;
-  fullName: string;
-  roleTitle: string;
-  department: string;
-  employeeCode: string;
-  phone: string;
-  email: string;
-  shift: 'morning' | 'evening' | 'full_day';
-  status: 'active' | 'on_leave' | 'inactive';
-  joinedDate: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface InventoryRecord {
-  id: string;
-  userId: string;
-  sku: string;
-  itemName: string;
-  category: string;
-  quantity: number;
-  reorderLevel: number;
-  unitPrice: number;
-  supplier: string;
-  status: 'in_stock' | 'low_stock' | 'out_of_stock';
-  createdAt: string;
-  updatedAt: string;
-}
-
-export type OrderStatus = 'pending' | 'processing' | 'completed' | 'cancelled';
-
-export interface OrderRecord {
-  id: string;
-  userId: string;
-  orderNumber: string;
-  customerId: string;
-  customerName: string;
-  itemSummary: string;
-  quantity: number;
-  totalAmount: number;
-  status: OrderStatus;
-  dueDate: string;
-  notes: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface AdminUserSummary extends AuthUser {
   customerCount: number;
-  staffCount: number;
-  inventoryCount: number;
-  orderCount: number;
   batchCount: number;
 }

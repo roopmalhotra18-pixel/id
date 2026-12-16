@@ -6,19 +6,15 @@ import {
   FileDown,
   Info,
   LogOut,
-  Package,
   Pencil,
   Plus,
   Printer,
   RefreshCw,
   Search,
   Share2,
-  ShoppingCart,
   Trash2,
   Upload,
-  UserCheck,
   UserPlus,
-  Users,
   X,
 } from 'lucide-react';
 import { createDefaultTemplate } from '../defaults';
@@ -29,10 +25,7 @@ import {
   CustomerRecord,
   ElementStyle,
   FormFieldsConfig,
-  InventoryRecord,
-  OrderRecord,
   SchoolBatch,
-  StaffRecord,
   StudentRecord,
   SupportTicket,
   SupportTicketStatus,
@@ -43,12 +36,7 @@ import { DesignInspector, InspectorTab } from './DesignInspector';
 import { FormattingRibbon } from './FormattingRibbon';
 import { IdCardPreview } from './IdCardPreview';
 import { ImportWorkspace } from './ImportWorkspace';
-import {
-  CustomersWorkspace,
-  InventoryWorkspace,
-  OrdersWorkspace,
-  StaffWorkspace,
-} from './OperationsWorkspaces';
+import { CustomersWorkspace } from './OperationsWorkspaces';
 import { PrintSheetModal } from './PrintSheetModal';
 import { ShareModal } from './ShareModal';
 import { SupportDeskWorkspace } from './SupportDeskWorkspace';
@@ -64,16 +52,7 @@ interface EditorStudioProps {
   onSessionExpired: () => void;
 }
 
-type StudioTab =
-  | 'overview'
-  | 'customers'
-  | 'staff'
-  | 'inventory'
-  | 'orders'
-  | 'studio'
-  | 'students'
-  | 'import'
-  | 'support';
+type StudioTab = 'customers' | 'import' | 'students' | 'studio' | 'support';
 
 const SAMPLE_PREVIEW_STUDENT: StudentRecord = {
   id: 'preview_sample',
@@ -103,7 +82,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   const [batches, setBatches] = useState<SchoolBatch[]>([]);
   const [activeBatchId, setActiveBatchId] = useState<string>('');
   const [loading, setLoading] = useState(true);
-  const [workspaceView, setWorkspaceView] = useState<StudioTab>('overview');
+  const [workspaceView, setWorkspaceView] = useState<StudioTab>('studio');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('background');
   const [selectedElement, setSelectedElement] = useState<CardElementId>('studentName');
   const [activeStudentId, setActiveStudentId] = useState<string>('');
@@ -111,10 +90,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   const [undoStack, setUndoStack] = useState<CardTemplateConfig[]>([]);
 
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
-  const [staff, setStaff] = useState<StaffRecord[]>([]);
-  const [inventory, setInventory] = useState<InventoryRecord[]>([]);
-  const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [opsLoading, setOpsLoading] = useState(true);
+  const [customersLoading, setCustomersLoading] = useState(true);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   const [shareOpen, setShareOpen] = useState(false);
@@ -213,37 +189,21 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     [authHeaders, onSessionExpired]
   );
 
-  const fetchOperationsData = useCallback(
+  const fetchCustomers = useCallback(
     async (silent = false) => {
-      if (!silent) setOpsLoading(true);
+      if (!silent) setCustomersLoading(true);
       try {
-        const [custRes, staffRes, invRes, ordRes] = await Promise.all([
-          fetch('/api/customers', { headers: authHeaders }),
-          fetch('/api/staff', { headers: authHeaders }),
-          fetch('/api/inventory', { headers: authHeaders }),
-          fetch('/api/orders', { headers: authHeaders }),
-        ]);
-        if (
-          custRes.status === 401 ||
-          staffRes.status === 401 ||
-          invRes.status === 401 ||
-          ordRes.status === 401
-        ) {
+        const res = await fetch('/api/customers', { headers: authHeaders });
+        if (res.status === 401) {
           onSessionExpired();
           return;
         }
-        const [custData, staffData, invData, ordData] = await Promise.all([
-          custRes.ok ? custRes.json() : { customers: [] },
-          staffRes.ok ? staffRes.json() : { staff: [] },
-          invRes.ok ? invRes.json() : { items: [] },
-          ordRes.ok ? ordRes.json() : { orders: [] },
-        ]);
-        setCustomers(custData.customers || []);
-        setStaff(staffData.staff || []);
-        setInventory(invData.items || []);
-        setOrders(ordData.orders || []);
+        if (res.ok) {
+          const data = await res.json();
+          setCustomers(data.customers || []);
+        }
       } finally {
-        if (!silent) setOpsLoading(false);
+        if (!silent) setCustomersLoading(false);
       }
     },
     [authHeaders, onSessionExpired]
@@ -252,19 +212,19 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   useEffect(() => {
     fetchBatches();
     fetchSupportTickets();
-    fetchOperationsData();
-  }, [fetchBatches, fetchSupportTickets, fetchOperationsData]);
+    fetchCustomers();
+  }, [fetchBatches, fetchSupportTickets, fetchCustomers]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         fetchBatches(true);
         fetchSupportTickets(true);
-        fetchOperationsData(true);
+        fetchCustomers(true);
       }
     }, 10000);
     return () => window.clearInterval(interval);
-  }, [fetchBatches, fetchSupportTickets, fetchOperationsData]);
+  }, [fetchBatches, fetchSupportTickets, fetchCustomers]);
 
   const apiMutate = useCallback(
     async <T,>(url: string, method: 'POST' | 'PATCH' | 'DELETE', payload?: unknown): Promise<T> => {
@@ -308,78 +268,6 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   const handleDeleteCustomer = async (id: string) => {
     await apiMutate(`/api/customers/${encodeURIComponent(id)}`, 'DELETE');
     setCustomers((prev) => prev.filter((c) => c.id !== id));
-  };
-
-  const handleCreateStaff = async (
-    payload: Omit<StaffRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const data = await apiMutate<{ member: StaffRecord }>('/api/staff', 'POST', payload);
-    setStaff((prev) => [data.member, ...prev]);
-  };
-
-  const handleUpdateStaff = async (
-    id: string,
-    payload: Omit<StaffRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const data = await apiMutate<{ member: StaffRecord }>(
-      `/api/staff/${encodeURIComponent(id)}`,
-      'PATCH',
-      payload
-    );
-    setStaff((prev) => prev.map((m) => (m.id === id ? data.member : m)));
-  };
-
-  const handleDeleteStaff = async (id: string) => {
-    await apiMutate(`/api/staff/${encodeURIComponent(id)}`, 'DELETE');
-    setStaff((prev) => prev.filter((m) => m.id !== id));
-  };
-
-  const handleCreateInventory = async (
-    payload: Omit<InventoryRecord, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const data = await apiMutate<{ item: InventoryRecord }>('/api/inventory', 'POST', payload);
-    setInventory((prev) => [data.item, ...prev]);
-  };
-
-  const handleUpdateInventory = async (
-    id: string,
-    payload: Omit<InventoryRecord, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const data = await apiMutate<{ item: InventoryRecord }>(
-      `/api/inventory/${encodeURIComponent(id)}`,
-      'PATCH',
-      payload
-    );
-    setInventory((prev) => prev.map((i) => (i.id === id ? data.item : i)));
-  };
-
-  const handleDeleteInventory = async (id: string) => {
-    await apiMutate(`/api/inventory/${encodeURIComponent(id)}`, 'DELETE');
-    setInventory((prev) => prev.filter((i) => i.id !== id));
-  };
-
-  const handleCreateOrder = async (
-    payload: Omit<OrderRecord, 'id' | 'userId' | 'orderNumber' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const data = await apiMutate<{ order: OrderRecord }>('/api/orders', 'POST', payload);
-    setOrders((prev) => [data.order, ...prev]);
-  };
-
-  const handleUpdateOrder = async (
-    id: string,
-    payload: Omit<OrderRecord, 'id' | 'userId' | 'orderNumber' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const data = await apiMutate<{ order: OrderRecord }>(
-      `/api/orders/${encodeURIComponent(id)}`,
-      'PATCH',
-      payload
-    );
-    setOrders((prev) => prev.map((o) => (o.id === id ? data.order : o)));
-  };
-
-  const handleDeleteOrder = async (id: string) => {
-    await apiMutate(`/api/orders/${encodeURIComponent(id)}`, 'DELETE');
-    setOrders((prev) => prev.filter((o) => o.id !== id));
   };
 
   const handleUpdateSupportTicket = async (
@@ -442,15 +330,6 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     if (!activeBatch || !activeStudent) return -1;
     return activeBatch.students.findIndex((s) => s.id === activeStudent.id);
   }, [activeBatch, activeStudent]);
-
-  const studioTotals = useMemo(() => {
-    const totalStudents = batches.reduce((sum, b) => sum + b.students.length, 0);
-    const totalWithPhoto = batches.reduce(
-      (sum, b) => sum + b.students.filter((s) => Boolean(s.photoUrl)).length,
-      0
-    );
-    return { totalStudents, totalWithPhoto };
-  }, [batches]);
 
   const persistBatchPatch = useCallback(
     async (batchId: string, patch: Record<string, unknown>) => {
@@ -801,25 +680,15 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   }
 
   const openTicketsCount = supportTickets.filter((t) => t.status !== 'resolved').length;
-  const isCardSuiteView =
+  const showBatchesSidebar =
     workspaceView === 'studio' || workspaceView === 'students' || workspaceView === 'import';
 
-  const primaryNavTabs: { id: StudioTab; label: string; isActive: (v: StudioTab) => boolean }[] = [
-    { id: 'overview', label: 'Dashboard', isActive: (v) => v === 'overview' },
-    { id: 'customers', label: 'Customers', isActive: (v) => v === 'customers' },
-    { id: 'staff', label: 'CAF Staff', isActive: (v) => v === 'staff' },
-    { id: 'inventory', label: 'Inventory', isActive: (v) => v === 'inventory' },
-    { id: 'orders', label: 'Orders', isActive: (v) => v === 'orders' },
-    {
-      id: 'studio',
-      label: 'Card Studio',
-      isActive: (v) => v === 'studio' || v === 'students' || v === 'import',
-    },
-    {
-      id: 'support',
-      label: openTicketsCount > 0 ? `Support (${openTicketsCount})` : 'Support',
-      isActive: (v) => v === 'support',
-    },
+  const navTabs: { id: StudioTab; label: string }[] = [
+    { id: 'customers', label: 'Customers' },
+    { id: 'import', label: 'Import & Data' },
+    { id: 'students', label: `Students (${activeBatch?.students.length || 0})` },
+    { id: 'studio', label: 'Card Studio' },
+    { id: 'support', label: openTicketsCount > 0 ? `Support (${openTicketsCount})` : 'Support' },
   ];
 
   return (
@@ -838,14 +707,14 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         </div>
 
         {/* Zone 2: Primary Navigation Tabs */}
-        <nav className="hidden lg:flex items-center gap-5 text-sm font-medium">
-          {primaryNavTabs.map((tab) => (
+        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium">
+          {navTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setWorkspaceView(tab.id)}
               className={`py-4 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                tab.isActive(workspaceView)
+                workspaceView === tab.id
                   ? 'border-slate-900 text-slate-900 font-semibold'
                   : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
@@ -862,7 +731,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             onClick={() => {
               fetchBatches(true);
               fetchSupportTickets(true);
-              fetchOperationsData(true);
+              fetchCustomers(true);
             }}
             title="Sync all records"
             className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-medium text-slate-600 hover:text-slate-900 items-center gap-1.5 whitespace-nowrap transition-colors"
@@ -874,7 +743,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             type="button"
             disabled={!activeBatch}
             onClick={() => setShareOpen(true)}
-            className="hidden xl:inline-flex h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-700 items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
+            className="h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
           >
             <Share2 className="w-3.5 h-3.5" />
             Share Teacher Form
@@ -900,9 +769,25 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         </div>
       </header>
 
+      {platformNotice && !noticeDismissed && (
+        <div className="no-print px-5 py-2 bg-blue-50 border-b border-blue-200 text-xs text-blue-900 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Info className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+            <span className="truncate">{platformNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNoticeDismissed(true)}
+            className="text-blue-700 hover:text-blue-950 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Mobile / Tablet Navigation & Batch Strip */}
       <div className="no-print lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        {isCardSuiteView && (
+        {showBatchesSidebar && (
           <select
             aria-label="Select school batch"
             value={activeBatch?.id || ''}
@@ -917,63 +802,25 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           </select>
         )}
         <div className="flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg overflow-x-auto">
-          {primaryNavTabs.map((tab) => (
+          {navTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setWorkspaceView(tab.id)}
               className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap ${
-                tab.isActive(workspaceView) ? 'bg-slate-900 text-white' : 'text-slate-600'
+                workspaceView === tab.id ? 'bg-slate-900 text-white' : 'text-slate-600'
               }`}
             >
-              {tab.label}
+              {tab.id === 'import' ? 'Import' : tab.id === 'studio' ? 'Studio' : tab.label}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Card Studio Sub-Navigation Strip */}
-      {isCardSuiteView && (
-        <div className="no-print bg-slate-50 border-b border-slate-200 px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1.5">
-            {(
-              [
-                { id: 'studio', label: 'Card Designer' },
-                { id: 'students', label: `Students Roster (${activeBatch?.students.length || 0})` },
-                { id: 'import', label: 'Import & Data' },
-              ] as const
-            ).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => setWorkspaceView(sub.id)}
-                className={`h-7 px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-                  workspaceView === sub.id
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                }`}
-              >
-                {sub.label}
-              </button>
-            ))}
-          </div>
-          {activeBatch && (
-            <button
-              type="button"
-              onClick={() => setShareOpen(true)}
-              className="xl:hidden h-7 px-2.5 rounded-md border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 inline-flex items-center gap-1"
-            >
-              <Share2 className="w-3 h-3" />
-              Share Teacher Form
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Main Studio Body */}
       <div className="no-print flex-1 flex min-h-0 overflow-hidden">
-        {/* Left Sidebar: School Batches & Preview Switcher (shown in Card Studio suite) */}
-        {isCardSuiteView && (
+        {/* Left Sidebar: School Batches & Preview Switcher */}
+        {showBatchesSidebar && (
         <aside className="w-64 bg-white border-r border-slate-200 flex-col shrink-0 hidden md:flex">
           <div className="p-3.5 border-b border-slate-200 flex items-center justify-between">
             <div className="min-w-0">
@@ -1140,35 +987,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         {workspaceView === 'customers' ? (
           <CustomersWorkspace
             customers={customers}
-            loading={opsLoading}
+            loading={customersLoading}
             onCreate={handleCreateCustomer}
             onUpdate={handleUpdateCustomer}
             onDelete={handleDeleteCustomer}
-          />
-        ) : workspaceView === 'staff' ? (
-          <StaffWorkspace
-            staff={staff}
-            loading={opsLoading}
-            onCreate={handleCreateStaff}
-            onUpdate={handleUpdateStaff}
-            onDelete={handleDeleteStaff}
-          />
-        ) : workspaceView === 'inventory' ? (
-          <InventoryWorkspace
-            items={inventory}
-            loading={opsLoading}
-            onCreate={handleCreateInventory}
-            onUpdate={handleUpdateInventory}
-            onDelete={handleDeleteInventory}
-          />
-        ) : workspaceView === 'orders' ? (
-          <OrdersWorkspace
-            orders={orders}
-            customers={customers}
-            loading={opsLoading}
-            onCreate={handleCreateOrder}
-            onUpdate={handleUpdateOrder}
-            onDelete={handleDeleteOrder}
           />
         ) : workspaceView === 'support' ? (
           <SupportDeskWorkspace
@@ -1178,240 +1000,6 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             onDeleteTicket={handleDeleteSupportTicket}
             onOpenNewTicketModal={() => setSupportModalOpen(true)}
           />
-        ) : workspaceView === 'overview' ? (
-          /* 1. PERSONALIZED MULTI-USER DASHBOARD OVERVIEW */
-          <main className="flex-1 overflow-y-auto p-6 bg-[#F8FAFC]">
-            <div className="max-w-6xl mx-auto space-y-6">
-              {platformNotice && !noticeDismissed && (
-                <div className="px-4 py-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Info className="w-4 h-4 text-blue-700 shrink-0" />
-                    <span>{platformNotice}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setNoticeDismissed(true)}
-                    className="text-blue-700 hover:text-blue-950"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-700">
-                    Private Account Workspace · <span className="font-mono">{user.id}</span>
-                  </div>
-                  <h1 className="text-2xl font-bold text-slate-900 font-display mt-1">
-                    Welcome, {user.fullName}
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {studioName} · All customers, CAF staff, inventory, orders, and ID batches shown
-                    here are strictly private to your account ({user.email}).
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeBatch && (
-                    <button
-                      type="button"
-                      onClick={() => setShareOpen(true)}
-                      className="h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-                    >
-                      Send Teacher Portal Link
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceView('studio')}
-                    className="h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
-                  >
-                    Open Card Studio
-                  </button>
-                </div>
-              </div>
-
-              {/* Unified SaaS KPI Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceView('customers')}
-                  className="bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
-                >
-                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    <span>Customers</span>
-                    <Users className="w-3.5 h-3.5 text-blue-700" />
-                  </div>
-                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-2">
-                    {customers.length}
-                  </div>
-                  <div className="text-[11px] text-blue-700 font-medium mt-1">Manage directory</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceView('staff')}
-                  className="bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
-                >
-                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    <span>CAF Staff</span>
-                    <UserCheck className="w-3.5 h-3.5 text-blue-700" />
-                  </div>
-                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-2">
-                    {staff.length}
-                  </div>
-                  <div className="text-[11px] text-blue-700 font-medium mt-1">Team &amp; shifts</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceView('inventory')}
-                  className="bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
-                >
-                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    <span>Inventory SKUs</span>
-                    <Package className="w-3.5 h-3.5 text-blue-700" />
-                  </div>
-                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-2">
-                    {inventory.length}
-                  </div>
-                  <div className="text-[11px] text-amber-600 font-medium mt-1 tabular-nums">
-                    {inventory.filter((i) => i.status !== 'in_stock').length} low/out alerts
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceView('orders')}
-                  className="bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
-                >
-                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    <span>Orders</span>
-                    <ShoppingCart className="w-3.5 h-3.5 text-blue-700" />
-                  </div>
-                  <div className="text-3xl font-bold text-blue-700 font-display tabular-nums mt-2">
-                    {orders.length}
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-medium mt-1 tabular-nums">
-                    {orders.filter((o) => o.status === 'pending' || o.status === 'processing').length}{' '}
-                    in progress
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceView('students')}
-                  className="col-span-2 lg:col-span-1 bg-white border border-slate-200 hover:border-blue-300 rounded-2xl p-5 shadow-xs text-left transition-colors"
-                >
-                  <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                    ID Card Records
-                  </div>
-                  <div className="text-3xl font-bold text-slate-900 font-display tabular-nums mt-2">
-                    {studioTotals.totalStudents}
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-medium mt-1 tabular-nums">
-                    {batches.length} {batches.length === 1 ? 'batch' : 'batches'} ·{' '}
-                    {studioTotals.totalWithPhoto} photos
-                  </div>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Recent Orders */}
-                <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-slate-900 font-display">
-                      Recent Orders
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setWorkspaceView('orders')}
-                      className="text-xs font-semibold text-blue-700 hover:underline"
-                    >
-                      View All Orders
-                    </button>
-                  </div>
-                  {orders.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-slate-500">
-                      No orders created yet. Open Order Management to log your first print job.
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-slate-100">
-                      {orders.slice(0, 5).map((o) => (
-                        <div
-                          key={o.id}
-                          className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-900 truncate">
-                              {o.orderNumber} · {o.customerName}
-                            </div>
-                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                              {o.itemSummary} · Qty {o.quantity}
-                            </div>
-                          </div>
-                          <span className="text-xs font-semibold capitalize text-blue-700 shrink-0">
-                            {o.status}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Recent Teacher / Student Submissions */}
-                <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-slate-900 font-display">
-                      {activeBatch
-                        ? `Recent ID Entries · ${activeBatch.schoolName}`
-                        : 'ID Card Batches'}
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setWorkspaceView('students')}
-                      className="text-xs font-semibold text-blue-700 hover:underline"
-                    >
-                      Manage Roster
-                    </button>
-                  </div>
-                  {!activeBatch || activeBatch.students.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-slate-500">
-                      No student ID entries yet. Open Card Studio to import data or share a teacher link.
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-slate-100">
-                      {activeBatch.students.slice(0, 5).map((st) => (
-                        <div
-                          key={st.id}
-                          className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-900 truncate">
-                              {st.fullName}
-                            </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                              {st.className} · {st.rollNumber}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveStudentId(st.id);
-                              setWorkspaceView('studio');
-                            }}
-                            className="h-7 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 shrink-0"
-                          >
-                            Preview Card
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </main>
         ) : !activeBatch ? (
           <main className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500 bg-[#F8FAFC]">
             Create or select a school batch in the left sidebar to start designing ID cards.

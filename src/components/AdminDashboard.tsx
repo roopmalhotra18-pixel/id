@@ -435,9 +435,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <th className="py-2.5 px-4">User &amp; ID</th>
                           <th className="py-2.5 px-4">Workspace</th>
                           <th className="py-2.5 px-4 text-right">Customers</th>
-                          <th className="py-2.5 px-4 text-right">Staff</th>
-                          <th className="py-2.5 px-4 text-right">Inventory</th>
-                          <th className="py-2.5 px-4 text-right">Orders</th>
                           <th className="py-2.5 px-4 text-right">Batches</th>
                           <th className="py-2.5 px-4">Status</th>
                           <th className="py-2.5 px-4 text-right">Actions</th>
@@ -459,15 +456,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
                               {u.customerCount}
-                            </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                              {u.staffCount}
-                            </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                              {u.inventoryCount}
-                            </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                              {u.orderCount}
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
                               {u.batchCount}

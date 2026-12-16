@@ -128,8 +128,8 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
               {isAdminMode
                 ? 'Restricted owner access to manage registered users, global settings, and platform support.'
                 : mode === 'signup'
-                  ? 'Register your own private workspace for Customers, CAF Staff, Inventory, Orders, and ID Card Studio.'
-                  : 'Sign in to access your private business dashboard and ID card studio.'}
+                  ? 'Register your own private workspace for Customer Details, ID Card Studio, and Teacher Intake Portals.'
+                  : 'Sign in to access your private ID card studio and customer directory.'}
             </p>
           </div>
 
