@@ -1,0 +1,6 @@
+{
+  "name": "CardCraft Studio",
+  "description": "Professional identity card design studio with connected teacher intake portals for schools and institutions worldwide.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>NEXORA AI — Student ID Studio · Editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&family=Noto+Sans+Devanagari:wght@500;700&family=Noto+Sans+Arabic:wght@500;700&family=Noto+Sans+Bengali:wght@500;700&family=Oswald:wght@500;700&family=Roboto:wght@400;700">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{--bg:#09090c;--card:#121217;--card2:#18181f;--ink:#f4eddc;--mut:#a39a85;--ac:#d4af6a;--ac2:#a8802f;--line:#2d2a20;--inp:#0c0c10;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Poppins,system-ui,sans-serif;overflow-x:hidden;background-image:radial-gradient(60vmax 40vmax at 50% -10%,#d4af6a24,transparent 70%),radial-gradient(40vmax 40vmax at 100% 60%,#d4af6a10,transparent 70%)}
+h1,h2,h3,.serif{font-family:'Playfair Display',Georgia,serif;font-weight:600;letter-spacing:.01em}
+.top{text-align:center;padding:30px 12px 8px}.brand{font:600 28px 'Playfair Display',serif;letter-spacing:.14em;background:linear-gradient(90deg,#a8802f,#f0d79a,#a8802f);-webkit-background-clip:text;background-clip:text;color:transparent}.brand i{font-style:normal;letter-spacing:.3em;font-size:.6em}
+.top span{display:block;color:var(--mut);font-size:11px;letter-spacing:.32em;text-transform:uppercase;margin-top:4px}
+.rule{height:1px;max-width:220px;margin:14px auto 0;background:linear-gradient(90deg,transparent,var(--ac),transparent)}
+.pg,.one{max-width:1040px;margin:0 auto;padding:12px 14px 120px}.one{max-width:580px}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:20px;margin-bottom:16px;box-shadow:0 18px 50px #0007,inset 0 1px 0 #ffffff0d}
+h3{margin:0 0 14px;font-size:19px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:520px){.grid{grid-template-columns:1fr}}.full{grid-column:1/-1}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,430px);gap:16px}@media(max-width:860px){.two{grid-template-columns:1fr}}
+label{display:block;font-size:11px;color:var(--mut);margin:0 0 5px;letter-spacing:.1em;text-transform:uppercase}
+input,select,textarea{width:100%;background:var(--inp);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px 13px;font:16px Poppins;outline:none;transition:.2s}
+input:focus,select:focus,textarea:focus{border-color:var(--ac);box-shadow:0 0 0 3px #d4af6a26}input[type=color]{padding:2px;height:46px}input[readonly]{color:var(--mut)}
+.btn{background:linear-gradient(135deg,#ecd08a,#c79a42 55%,#a8802f);color:#1a1405;border:0;border-radius:12px;padding:12px 20px;font:600 14px Poppins;letter-spacing:.04em;cursor:pointer;transition:.2s;box-shadow:0 8px 22px #a8802f40}
+.btn:hover{transform:translateY(-1px);box-shadow:0 12px 28px #a8802f66}.btn:disabled{opacity:.5}
+.btn.g{background:transparent;color:var(--ac);border:1px solid #d4af6a80;box-shadow:none}.btn.big{width:100%;padding:16px;font-size:16px}.btn.mic{background:linear-gradient(135deg,#a8283b,#7a1626);color:#fff;box-shadow:none}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:16px}.stat{padding:18px;border-radius:16px;border:1px solid var(--line);background:linear-gradient(180deg,var(--card2),var(--card))}.stat b{display:block;font:600 34px 'Playfair Display',serif;color:var(--ac)}.stat span{color:var(--mut);font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.pv{width:84px;height:105px;border-radius:12px;border:1.5px dashed #d4af6a80;background:center/cover;display:grid;place-items:center;color:var(--mut);font-size:11px;text-align:center}
+#cv{width:100%;max-width:340px;display:block;margin:0 auto 12px;border-radius:14px;box-shadow:0 16px 50px #000a;cursor:pointer}
+.hide{display:none!important}.item{display:flex;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}.item span{flex:1;min-width:0}.item small{color:var(--mut)}.item .btn{padding:6px 11px;font-size:12px}
+.thumb{width:34px;height:42px;border-radius:6px;object-fit:cover;background:var(--inp);border:1px solid var(--line)}
+.bar{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#a8802f,#f0d79a)}
+.bigcount{font:600 34px 'Playfair Display',serif;color:var(--ac)}
+.tb{border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px;font-size:12px;background:#0c0c10}.tb .r{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin:6px 0}.tb select,.tb input[type=text]{width:auto;flex:1;min-width:90px;padding:7px;font-size:14px}.tb input[type=color]{width:40px;height:34px;padding:1px}.tb button{background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 10px;font:600 13px Poppins;cursor:pointer}.tb button:hover{border-color:var(--ac);color:var(--ac)}.tb input[type=range]{width:90px;padding:0}.tb b{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--ac)}
+#enav{position:fixed;bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);z-index:30;display:flex;gap:2px;padding:6px;background:#0d0d11ee;border:1px solid #d4af6a55;border-radius:22px;box-shadow:0 14px 40px #000c;width:min(94vw,460px)}
+#enav button{flex:1;background:none;border:0;color:var(--mut);padding:7px 2px;border-radius:16px;font:500 11px Poppins;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:1px}#enav button b{font-size:18px;font-weight:400}#enav button.on{background:linear-gradient(135deg,#d4af6a30,#a8802f20);color:var(--ac)}
+.v{display:none}.v.on{display:block}
+.link{display:flex;gap:6px;margin:8px 0}.link input{font-size:13px;color:var(--ac)}
+#modal{position:fixed;inset:0;background:#000c;z-index:50;display:none;align-items:flex-start;justify-content:center;overflow-y:auto;padding:14px}#modal .card{max-width:560px;width:100%}
+.toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:#1a1710;border:1px solid var(--ac);color:var(--ink);padding:11px 18px;border-radius:12px;z-index:99;display:none;max-width:92vw;text-align:center}
+.foot{text-align:center;color:var(--mut);font-size:10px;letter-spacing:.3em;text-transform:uppercase;padding:10px 0 30px}
+.note{color:var(--mut);font-size:13px}
+[dir=rtl] .item,[dir=rtl] .row{direction:rtl}[dir=rtl] input,[dir=rtl] select{text-align:right}</style></head>
+<body>
+<div class="top"><div class="brand">NEXORA <i>AI</i></div><span>Student ID Studio · Editor</span><div class="rule"></div></div>
+<div class="pg">
+<div id="schbar" class="card hide" style="padding:14px"><div class="grid"><div><label>School</label><select id="sch"></select></div><div style="align-self:end" class="note" id="st"></div></div></div>
+
+<section id="v-ov" class="v on"><h2 class="serif" style="margin:6px 0 2px">Overview</h2><div class="note" style="margin-bottom:14px">Collect the teachers' files, then design and print the cards.</div>
+<div class="stats"><div class="stat"><b id="sS">0</b><span>Schools</span></div><div class="stat"><b id="sF">0</b><span>Files imported</span></div><div class="stat"><b id="sT">0</b><span>Teachers</span></div><div class="stat"><b id="sN">0</b><span>Students</span></div></div>
+<div class="card"><h3>How it works</h3><div class="note" style="line-height:1.9">1. Give the teachers the <b style="color:var(--ac)">teacher-form.html</b> file (or its web link).<br>2. Each teacher fills students, taps <b style="color:var(--ac)">Send to coordinator</b> and sends you the file on WhatsApp or email.<br>3. Here, open <b style="color:var(--ac)">Import</b> and add all the files you received.<br>4. Open <b style="color:var(--ac)">Card studio</b> → design → Generate all → ZIP / print sheet.</div><div class="row"><button class="btn" id="goF">📥 Import teacher files</button></div></div>
+<div class="card"><h3>Latest entries</h3><div id="rcl"></div></div></section>
+
+<section id="v-fm" class="v"><h2 class="serif" style="margin:6px 0 12px">Import</h2>
+<div class="card"><h3>Teacher files</h3><div class="note">Select one or many files that teachers sent you (they end with <i>_students.json</i>). Re-importing the same file is safe — nothing is duplicated.</div>
+<div class="row"><input type="file" id="imf" accept=".json,application/json" multiple class="hide"><button class="btn" id="imb">📥 Choose teacher files</button></div><div id="srcs"></div></div>
+<div class="card"><h3>☁ Google Sheet (live)</h3><div class="note">Paste the Web app URL from Google Apps Script and your admin key. Teachers' entries then arrive here automatically every 30 seconds.</div><div class="grid" style="margin-top:10px"><div class="full"><label>Google Apps Script URL</label><input id="gsu" placeholder="https://script.google.com/macros/s/…/exec"></div><div class="full"><label>Admin key (same as in the script)</label><input id="gsk" type="password"></div></div><div class="row"><button class="btn" id="gss">Save &amp; sync now</button></div><div class="note" id="gst"></div></div>
+<div class="card"><h3>Your data</h3><div class="row"><button class="btn g" id="xall">⬇ All students (Excel / Google Sheets CSV)</button><button class="btn g" id="bk">💾 Save backup</button><input type="file" id="rsf" accept=".json" class="hide"><button class="btn g" id="rs">♻ Restore backup</button></div><div class="note">To use Google Sheets: download the CSV, then in Google Sheets choose File → Import → Upload.</div></div></section>
+
+<section id="v-st" class="v"><h2 class="serif" style="margin:6px 0 12px">Students</h2><div class="card"><input id="q" placeholder="🔎 Search by name or class"><div id="sl" style="margin-top:8px"></div></div></section>
+
+<section id="v-cd" class="v"><h2 class="serif" style="margin:6px 0 12px">Card studio</h2><div class="two"><div>
+<div class="card"><h3>Card basics</h3><div class="grid"><div class="full"><label>School name on card</label><input id="school"></div><div class="full"><label>School address</label><input id="saddr"></div><div><label>Card colour</label><input type="color" id="color" value="#c8102e"></div><div><label>Card language</label><select id="lang"><option value="en">English</option><option value="hi">हिन्दी</option><option value="es">Español</option><option value="fr">Français</option><option value="ar">العربية</option><option value="pt">Português</option><option value="bn">বাংলা</option><option value="id">Bahasa Indonesia</option></select></div><div class="full row" style="margin:0"><button class="btn g" id="lgb">🏫 Upload school logo</button><input type="file" id="lgf" accept="image/*" class="hide"></div></div></div>
+<div class="card"><button class="btn big" id="gall">✨ Generate all ID cards</button><div class="bar"><i id="gb"></i></div><div id="gm" class="note"></div>
+<div class="row"><button class="btn" id="zip">⬇ All cards (ZIP)</button><button class="btn g" id="sheet">🖨 A4 print sheet</button><button class="btn g" id="pdfall">⬇ PDF</button></div></div></div>
+<div><div class="card"><div class="tb"><b>✏️ Edit card</b> <span style="color:var(--mut)">— tap any text on the card, or pick it here</span>
+<div class="r"><select id="el"></select><select id="tf"><option value="">Font: default</option><option>Poppins</option><option>Noto Sans Devanagari</option><option>Oswald</option><option>Playfair Display</option><option>Roboto</option><option>Arial</option><option>Georgia</option><option>Times New Roman</option><option>Courier New</option><option>Verdana</option></select></div>
+<div class="r"><button id="sm">A−</button><button id="sp">A+</button><button id="bd"><b>B</b></button><input type="color" id="tc" title="Text colour"><button id="a1" title="Left">⇤</button><button id="a2" title="Centre">↔</button><button id="a3" title="Right">⇥</button><button id="th">🙈 Hide</button></div>
+<div class="r"><b>Background</b><input type="color" id="bgc" title="Background colour"><select id="bgp"><option value="none">Plain</option><option value="soft">Soft gradient</option><option value="dots">Dots</option><option value="lines">Stripes</option><option value="diag">Diagonal</option><option value="waves">Waves</option></select><button id="bgu">🖼 Own image</button><input type="range" id="bgo" min="10" max="100" title="Image strength"><button id="bgx">✕</button><input type="file" id="bgf" accept="image/*" class="hide"></div>
+<div class="r"><button id="hhb">Header on/off</button><button id="fhb">Footer on/off</button><input type="text" id="ftx" placeholder="Footer text"><button id="rst">Reset edits</button></div></div><canvas id="cv"></canvas><div class="row" style="justify-content:center"><button class="btn g" id="dpng">⬇ This card (PNG)</button></div></div></div></div></section>
+<div class="foot">Powered by NEXORA AI</div></div>
+<nav id="enav"><button class="on" data-v="ov"><b>◈</b>Overview</button><button data-v="fm"><b>📥</b>Import</button><button data-v="st"><b>👥</b>Students</button><button data-v="cd"><b>🪪</b>Card studio</button></nav>
+<div id="modal"><div class="card" id="mc"></div></div><div class="toast" id="tt"></div>
+<script>
+const $=i=>document.getElementById(i),K="nx_editor_designs_v1";
+let S={Ds:{}},dl=null,ALL=[],SRC=[],SCH="",PID=null,idbOK=true;
+try{S=Object.assign(S,JSON.parse(localStorage.getItem(K)||"{}"))}catch(e){}
+const mk=n=>({school:n,saddr:"",color:"#c8102e",lang:"en",logo:"",E:{},hh:0,fh:0,ft:"Powered by NEXORA AI",bgc:"#ffffff",bgp:"none",bgi:"",bgo:.25});
+const designFor=n=>S.Ds[n]||(S.Ds[n]=mk(n));let D=designFor("");
+let warn=false;function save(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){if(!warn){warn=true;toast("Browser storage is full — remove big background images.")}}}
+function toast(m){const t=$("tt");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3800)}
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const FLD=["name","cls","roll","father","mother","dob","phone","addr"],LBL={name:"Student name",cls:"Class",roll:"Roll no",father:"Father",mother:"Mother",dob:"Date of birth",phone:"Phone",addr:"Address"};
+/* storage (IndexedDB so thousands of photos fit) */
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open("nx_editor",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+async function kvGet(k){try{const d=await idb();return await new Promise(r=>{const q=d.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r(undefined)})}catch(e){idbOK=false}}
+async function kvSet(k,v){try{const d=await idb();return await new Promise(r=>{const t=d.transaction("kv","readwrite");t.objectStore("kv").put(v,k);t.oncomplete=()=>r(true);t.onerror=()=>r(false)})}catch(e){idbOK=false;return false}}
+async function persist(){const ok=await kvSet("all",{ALL,SRC});if(!ok)toast("Could not save in this browser — use Save backup regularly.")}
+function fit(src,cb){const im=new Image();im.onload=()=>{const c=document.createElement("canvas");c.width=160;c.height=200;const x=c.getContext("2d"),s=Math.max(160/im.width,200/im.height);x.drawImage(im,(160-im.width*s)/2,(200-im.height*s)/2,im.width*s,im.height*s);cb(c.toDataURL("image/jpeg",.65))};im.src=src}
+async function save2(n,d){const u=d instanceof Uint8Array?d:new Uint8Array(d);try{if(dl)return await dl.save({filename:n,data:u})}catch(e){}const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([u]));a.download=n;document.body.appendChild(a);a.click();a.remove()}
+const b64=u=>Uint8Array.from(atob(u.split(",")[1]),c=>c.charCodeAt(0)),sn=s=>(s.name||"card").replace(/[^\w\u0900-\u097F-]+/g,"_").slice(0,40);
+const li=u=>new Promise(k=>{if(!u)return k(null);const i=new Image();i.onload=()=>k(i);i.onerror=()=>k(null);i.src=u});
+const rr=(x,a,b,w,h,r)=>{x.beginPath();x.roundRect(a,b,w,h,r)};
+const mix=(h,t)=>{const n=parseInt(h.slice(1),16),f=v=>Math.round(v+(255-v)*t);return`rgb(${f(n>>16)},${f(n>>8&255)},${f(n&255)})`};
+const LB={en:{cls:"Class",father:"Father",mother:"Mother",dob:"DOB",phone:"Phone",addr:"Address",roll:"Roll"},hi:{cls:"कक्षा",father:"पिता का नाम",mother:"माता का नाम",dob:"जन्मतिथि",phone:"मोबाइल",addr:"पता",roll:"रोल"},es:{cls:"Curso",father:"Padre",mother:"Madre",dob:"Nacimiento",phone:"Teléfono",addr:"Dirección",roll:"N.º"},fr:{cls:"Classe",father:"Père",mother:"Mère",dob:"Naissance",phone:"Téléphone",addr:"Adresse",roll:"N°"},ar:{cls:"الصف",father:"الأب",mother:"الأم",dob:"تاريخ الميلاد",phone:"الهاتف",addr:"العنوان",roll:"رقم"},pt:{cls:"Turma",father:"Pai",mother:"Mãe",dob:"Nascimento",phone:"Telefone",addr:"Endereço",roll:"Nº"},bn:{cls:"শ্রেণি",father:"পিতা",mother:"মাতা",dob:"জন্ম তারিখ",phone:"ফোন",addr:"ঠিকানা",roll:"রোল"},id:{cls:"Kelas",father:"Ayah",mother:"Ibu",dob:"Tgl lahir",phone:"Telepon",addr:"Alamat",roll:"No."}};
+function wrap(x,t,mw){const w=String(t).split(/\s+/),o=[];let l="";w.forEach(a=>{const n=l?l+" "+a:a;if(x.measureText(n).width>mw&&l){o.push(l);l=a}else l=n});if(l)o.push(l);return o}
+const DEFS={school:{n:"School name",size:25,w:700,color:"#ffffff",al:"left"},saddr:{n:"School address",size:15,w:500,color:"#ffffff",al:"left"},name:{n:"Student name",size:34,w:700,color:"#1b3fa0",al:"center"},cls:{n:"Class",size:22,w:600,color:"#111111",al:"left"},father:{n:"Father",size:22,w:600,color:"#111111",al:"left"},mother:{n:"Mother",size:22,w:600,color:"#111111",al:"left"},dob:{n:"Date of birth",size:22,w:600,color:"#111111",al:"left"},phone:{n:"Phone",size:22,w:600,color:"#111111",al:"left"},addr:{n:"Student address",size:22,w:600,color:"#111111",al:"left"},footer:{n:"Footer text",size:16,w:500,color:"#ffffff",al:"center"}};
+const RK=["cls","father","mother","dob","phone","addr"],FB="'Noto Sans Devanagari','Noto Sans Arabic','Noto Sans Bengali',sans-serif";
+function sty(k){const e=(D.E||{})[k]||{},d=DEFS[k];return{f:e.f||"",size:d.size*(e.s||1),w:e.w||d.w,color:e.c||d.color,al:e.a||d.al,hide:!!e.h}}
+const fam=s=>(s.f?`"${s.f}",`:"Poppins,")+FB;
+async function R(st,sc=1){const W=Math.round(54*11.81*sc),H=Math.round(86*11.81*sc),u=W/638;
+ try{const fs=new Set(["Poppins",...Object.values(D.E||{}).map(e=>e.f).filter(Boolean)]);await Promise.all([...fs].map(f=>document.fonts.load(`700 20px "${f}"`)).concat(document.fonts.load('500 20px "Noto Sans Devanagari"',"अआ"),document.loadingFonts=0,document.fonts.load('500 20px "Noto Sans Arabic"',"ابج"),document.fonts.load('500 20px "Noto Sans Bengali"',"অআ")))}catch(e){}
+ const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d"),[ph,lg,bi]=await Promise.all([li(st.photo),li(D.logo),li(D.bgi)]),col=D.color||"#c8102e",LGB=LB[D.lang]||LB.en,hi=["hi","bn","ar","es","fr","pt"].includes(D.lang),rtl=D.lang==="ar",hb=[];if(rtl)x.direction="rtl";
+ const T=(k,lines,bx,y,mw,lh)=>{const s=sty(k);if(s.hide)return 0;x.font=`${s.w} ${s.size*u}px ${fam(s)}`;x.fillStyle=s.color;x.textAlign=s.al;const ax=s.al==="left"?bx:s.al==="center"?bx+mw/2:bx+mw;lines.forEach((l,i)=>x.fillText(l,ax,y+i*lh,mw));hb.push({k,x:bx,y:y-s.size*u*1.05,w:mw,h:(lines.length-1)*lh+s.size*u*1.35});return lines.length};
+ const setF=k=>{const s=sty(k);x.font=`${s.w} ${s.size*u}px ${fam(s)}`};
+ x.fillStyle=D.bgc||"#fff";rr(x,0,0,W,H,26*u);x.fill();x.save();rr(x,0,0,W,H,26*u);x.clip();
+ if(D.bgp==="soft"){const g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,"#ffffff00");g.addColorStop(1,mix(col,.82));x.fillStyle=g;x.fillRect(0,0,W,H)}
+ if(bi){x.globalAlpha=D.bgo??.25;const s=Math.max(W/bi.width,H/bi.height);x.drawImage(bi,(W-bi.width*s)/2,(H-bi.height*s)/2,bi.width*s,bi.height*s);x.globalAlpha=1}
+ const pc=mix(col,.84);x.fillStyle=pc;x.strokeStyle=pc;x.lineWidth=3*u;
+ if(D.bgp==="dots")for(let i=14*u;i<W;i+=30*u)for(let j=14*u;j<H;j+=30*u){x.beginPath();x.arc(i,j,3.2*u,0,7);x.fill()}
+ else if(D.bgp==="lines")for(let i=0;i<W;i+=24*u){x.beginPath();x.moveTo(i,0);x.lineTo(i,H);x.stroke()}
+ else if(D.bgp==="diag")for(let i=-H;i<W;i+=26*u){x.beginPath();x.moveTo(i,H);x.lineTo(i+H,0);x.stroke()}
+ else if(D.bgp==="waves")for(let k=0;k<9;k++){x.beginPath();for(let i=0;i<=W;i+=8*u){const y=H*.45+k*H*.06+Math.sin(i/(55*u)+k)*14*u;i?x.lineTo(i,y):x.moveTo(i,y)}x.stroke()}
+ let hh=H*.015;
+ if(!D.hh){hh=H*.17;const g=x.createLinearGradient(0,0,W,hh);g.addColorStop(0,col);g.addColorStop(1,mix(col,.35));x.fillStyle=g;x.fillRect(0,0,W,hh);x.fillStyle="#fff";x.fillRect(0,hh,W,5*u);
+  const r=hh*.33,cx=24*u+r,cy=hh/2;x.fillStyle="#fff";x.beginPath();x.arc(cx,cy,r,0,7);x.fill();
+  if(lg){x.save();x.beginPath();x.arc(cx,cy,r-3*u,0,7);x.clip();const s=Math.min((r*2)/lg.width,(r*2)/lg.height);x.drawImage(lg,cx-lg.width*s/2,cy-lg.height*s/2,lg.width*s,lg.height*s);x.restore()}else{x.fillStyle=col;x.font=`700 ${r*1.1}px Poppins,${FB}`;x.textAlign="center";x.fillText((D.school||"S")[0].toUpperCase(),cx,cy+r*.38)}
+  const tx=cx+r+16*u,mw=W-tx-16*u;setF("school");const sl=wrap(x,D.school||"School name",mw).slice(0,2),ss=sty("school");T("school",sl,tx,cy-(sl.length>1?12:-2)*u,mw,ss.size*u*1.1);
+  setF("saddr");const al=wrap(x,D.saddr||"",mw).slice(0,2),as=sty("saddr");T("saddr",al,tx,cy+(sl.length>1?34:24)*u,mw,as.size*u*1.15)}
+ const pw=W*.42,pH=pw*1.2,px=(W-pw)/2,py=hh+H*.035;x.save();rr(x,px,py,pw,pH,10*u);x.fillStyle="#e7e9f0";x.fill();x.clip();if(ph){const s=Math.max(pw/ph.width,pH/ph.height);x.drawImage(ph,px+(pw-ph.width*s)/2,py+(pH-ph.height*s)/2,ph.width*s,ph.height*s)}else{x.fillStyle=col;x.font=`700 ${pH*.4}px Poppins,${FB}`;x.textAlign="center";x.fillText((st.name||"?").trim()[0].toUpperCase(),px+pw/2,py+pH*.68)}x.restore();x.strokeStyle=col;x.lineWidth=6*u;rr(x,px,py,pw,pH,10*u);x.stroke();
+ const ny=py+pH+H*.05;T("name",[st.name||"Student Name"],W*.05,ny,W*.9,40*u);
+ const rows={cls:[st.cls,st.roll?(LGB.roll+" ")+st.roll:""].filter(Boolean).join("  ·  "),father:st.father,mother:st.mother,dob:(st.dob||"").replace(/^(\d{4})-(\d{2})-(\d{2})$/,"$3.$2.$1"),phone:st.phone,addr:st.addr};
+ const vo=W*(hi?.36:.26),lx=W*.07;let y=ny+H*.045;
+ RK.forEach(k=>{const v=rows[k],s=sty(k);if(!v||s.hide)return;const lh=s.size*u*1.18,lab=LGB[k];setF(k);
+  if(rtl){x.textAlign="right";x.fillStyle="#666";x.font=`500 ${20*u}px Poppins,${FB}`;x.fillText(lab,W-lx,y,vo-lx);setF(k);x.textAlign="right";x.fillStyle=s.color;const ls=k==="addr"?wrap(x,v,W-vo-lx).slice(0,3):[v];ls.forEach((l,i)=>x.fillText(l,W-vo,y+i*lh,W-vo-lx));hb.push({k,x:lx,y:y-s.size*u*1.05,w:W-vo-lx,h:(ls.length-1)*lh+s.size*u*1.35});y+=H*.043+(ls.length-1)*lh}else if(s.al==="left"){x.textAlign="left";x.fillStyle="#666";x.font=`500 ${20*u}px Poppins,${FB}`;x.fillText(lab,lx,y,vo-lx-4*u);setF(k);const ls=k==="addr"?wrap(x,v,W-vo-lx).slice(0,3):[v];T(k,ls,vo,y,W-vo-lx,lh);y+=H*.043+(ls.length-1)*lh}
+  else{const ls=wrap(x,lab+": "+v,W-2*lx).slice(0,3);T(k,ls,lx,y,W-2*lx,lh);y+=H*.043+(ls.length-1)*lh}});
+ if(!D.fh){const fh=H*.055;x.fillStyle=col;x.fillRect(0,H-fh,W,fh);if(D.ft)T("footer",[D.ft],W*.03,H-fh*.36,W*.94,0)}
+ x.restore();x.strokeStyle=col;x.lineWidth=6*u;rr(x,3*u,3*u,W-6*u,H-6*u,24*u);x.stroke();c.hb=hb;return c}
+
+
+let lt=0,SEL="name",HB=[];async function show(st,sc=.7){const c=await R(st,sc),t=$("cv");t.width=c.width;t.height=c.height;const x=t.getContext("2d");x.drawImage(c,0,0);HB=c.hb;const b=HB.find(h=>h.k===SEL);if(b){x.save();x.setLineDash([8,5]);x.strokeStyle="#d4af6a";x.lineWidth=3;x.strokeRect(b.x-4,b.y,b.w+8,b.h);x.restore()}}
+const mine=()=>ALL.filter(s=>s.school===SCH);
+const SAMPLE={name:"Student Name",cls:"8 B",father:"Father Name",dob:"2012-08-15",phone:"9876543210",addr:"Student address"};
+function live(){clearTimeout(lt);lt=setTimeout(()=>{const l=mine();show(l.find(s=>s.id===PID)||l[0]||SAMPLE)},120)}
+/* ---- edit toolbar ---- */
+const EL=["school","saddr","name",...RK,"footer"];$("el").innerHTML=EL.map(k=>`<option value="${k}">${DEFS[k].n}</option>`).join("");
+const hex=c=>/^#[0-9a-f]{6}$/i.test(c)?c:"#000000";
+function ed(){D.E=D.E||{};return D.E[SEL]=D.E[SEL]||{}}
+function sync(){const s=sty(SEL);$("el").value=SEL;$("tf").value=s.f;$("tc").value=hex(s.color);$("th").textContent=s.hide?"👁 Show":"🙈 Hide";$("bgc").value=hex(D.bgc);$("bgp").value=D.bgp||"none";$("bgo").value=Math.round((D.bgo??.25)*100);$("ftx").value=D.ft||""}
+const chg=()=>{save();sync();live()};
+$("el").onchange=()=>{SEL=$("el").value;chg()};$("tf").onchange=()=>{ed().f=$("tf").value;chg()};
+$("sm").onclick=()=>{const e=ed();e.s=Math.max(.5,(e.s||1)/1.1);chg()};$("sp").onclick=()=>{const e=ed();e.s=Math.min(2.2,(e.s||1)*1.1);chg()};
+$("bd").onclick=()=>{ed().w=sty(SEL).w>=700?400:700;chg()};$("tc").oninput=()=>{ed().c=$("tc").value;save();live()};
+$("a1").onclick=()=>{ed().a="left";chg()};$("a2").onclick=()=>{ed().a="center";chg()};$("a3").onclick=()=>{ed().a="right";chg()};
+$("th").onclick=()=>{const e=ed();e.h=!e.h;chg()};
+$("bgc").oninput=()=>{D.bgc=$("bgc").value;save();live()};$("bgp").onchange=()=>{D.bgp=$("bgp").value;chg()};$("bgo").oninput=()=>{D.bgo=$("bgo").value/100;save();live()};
+$("bgu").onclick=()=>$("bgf").click();$("bgx").onclick=()=>{D.bgi="";chg()};
+$("bgf").onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image();im.onload=()=>{const c=document.createElement("canvas"),k=Math.min(1,700/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;c.getContext("2d").drawImage(im,0,0,c.width,c.height);D.bgi=c.toDataURL("image/jpeg",.7);chg()};im.src=URL.createObjectURL(f);e.target.value=""};
+$("hhb").onclick=()=>{D.hh=D.hh?0:1;chg()};$("fhb").onclick=()=>{D.fh=D.fh?0:1;chg()};$("ftx").oninput=()=>{D.ft=$("ftx").value;save();live()};
+$("rst").onclick=()=>{D.E={};D.hh=0;D.fh=0;D.bgc="#ffffff";D.bgp="none";D.bgi="";D.bgo=.25;D.ft="Powered by NEXORA AI";chg();toast("Card edits reset")};
+$("cv").onclick=e=>{const t=$("cv"),r=t.getBoundingClientRect(),k=t.width/r.width,px=(e.clientX-r.left)*k,py=(e.clientY-r.top)*k;const hit=HB.filter(b=>px>=b.x-6&&px<=b.x+b.w+6&&py>=b.y&&py<=b.y+b.h).sort((a,b)=>a.w*a.h-b.w*b.h)[0];if(hit){SEL=hit.k;sync();live();toast("Selected: "+DEFS[SEL].n)}};
+sync();
+
+
+function bindD(){["school","saddr","color","lang"].forEach(k=>{$(k).value=D[k]||(k==="color"?"#c8102e":"");$(k).oninput=()=>{D[k]=$(k).value;save();live()}});$("lgb").textContent=D.logo?"🏫 Logo added ✓ (tap to change)":"🏫 Upload school logo"}
+$("lgb").onclick=()=>$("lgf").click();$("lgf").onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image();im.onload=()=>{const c=document.createElement("canvas"),k=Math.min(1,200/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;c.getContext("2d").drawImage(im,0,0,c.width,c.height);D.logo=c.toDataURL("image/png");save();bindD();live()};im.src=URL.createObjectURL(f)};
+function vw(id){document.querySelectorAll(".v").forEach(e=>e.classList.toggle("on",e.id==="v-"+id));document.querySelectorAll("#enav button").forEach(b=>b.classList.toggle("on",b.dataset.v===id));$("schbar").classList.toggle("hide",!(id==="st"||id==="cd"));if(id==="cd")live();window.scrollTo(0,0)}
+document.querySelectorAll("#enav button").forEach(b=>b.onclick=()=>vw(b.dataset.v));$("goF").onclick=()=>vw("fm");
+function rEd(){const names=[...new Set(ALL.map(s=>s.school))].sort();if(!SCH||!names.includes(SCH))SCH=names[0]||"";$("sch").innerHTML=names.map(n=>`<option ${n===SCH?"selected":""}>${esc(n)}</option>`).join("")||"<option>No school yet</option>";
+ D=designFor(SCH);bindD();sync();const l=mine(),tn=new Set(ALL.filter(s=>s.school===SCH).map(s=>s.teacher));$("st").textContent=SCH?`${l.length} students · ${tn.size} teacher(s)`:"";
+ $("sS").textContent=names.length;$("sF").textContent=SRC.length;$("sT").textContent=new Set(ALL.map(s=>s.school+"|"+s.teacher)).size;$("sN").textContent=ALL.length;
+ const o=$("rcl");o.textContent="";const rc=[...ALL].sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,6);if(!rc.length)o.innerHTML='<div class="note">No entries yet — import the teachers\' files.</div>';rc.forEach(s=>{const d=document.createElement("div");d.className="item";d.innerHTML=`<span>${esc(s.name)} · ${esc(s.cls||"")}<br><small>${esc(s.school)} · ${esc(s.teacher||"")}</small></span>`;o.appendChild(d)});
+ const sr=$("srcs");sr.textContent="";SRC.slice().reverse().slice(0,30).forEach(f=>{const d=document.createElement("div");d.className="item";d.innerHTML=`<span>${esc(f.school)} · ${esc(f.teacher)}<br><small>${f.count} students · ${new Date(f.t).toLocaleString()}</small></span>`;sr.appendChild(d)});rL();live()}
+$("sch").onchange=()=>{SCH=$("sch").value;PID=null;rEd()};
+$("imb").onclick=()=>$("imf").click();
+$("imf").onchange=async e=>{let add=0,upd=0,bad=0;for(const f of e.target.files){try{const j=JSON.parse(await f.text());if(!j||!Array.isArray(j.items))throw 0;const m=new Map(ALL.map(s=>[s.id,s]));let c=0;j.items.forEach(it=>{if(!it||!it.id||!it.name)return;const s=Object.assign({},it,{school:String(it.school||j.school||"School").trim(),teacher:String(it.teacher||j.teacher||"").trim()}),o=m.get(s.id);if(!o){m.set(s.id,s);add++;c++}else if((s.ts||0)>(o.ts||0)){m.set(s.id,s);upd++;c++}});ALL=[...m.values()];SRC.push({school:j.school||"",teacher:j.teacher||"",count:j.items.length,t:Date.now(),name:f.name})}catch(x){bad++}}
+ await persist();rEd();toast(`Imported: ${add} new, ${upd} updated${bad?`, ${bad} file(s) not readable`:""}`);e.target.value=""};
+function dlb(name,blob){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove()}
+$("xall").onclick=()=>{if(!ALL.length){toast("No students yet");return}const h=["school","teacher","name","cls","roll","father","mother","dob","phone","addr"],q=v=>'"'+String(v??"").replace(/"/g,'""')+'"';dlb("all-students.csv",new Blob(["\ufeff"+[h.join(",")].concat(ALL.map(r=>h.map(k=>q(r[k])).join(","))).join("\n")],{type:"text/csv"}))};
+$("bk").onclick=()=>dlb("nexora-editor-backup.json",new Blob([JSON.stringify({v:1,ALL,SRC,S})],{type:"application/json"}));
+$("rs").onclick=()=>$("rsf").click();$("rsf").onchange=async e=>{try{const j=JSON.parse(await e.target.files[0].text());ALL=j.ALL||[];SRC=j.SRC||[];if(j.S&&j.S.Ds){S.Ds=j.S.Ds;save()}await persist();rEd();toast("Backup restored ✓")}catch(x){toast("Not a valid backup file")}e.target.value=""};
+function rL(){const q=$("q").value.toLowerCase(),o=$("sl");o.textContent="";const l=mine().filter(s=>!q||(s.name+" "+s.cls).toLowerCase().includes(q));if(!l.length)o.innerHTML='<div class="note">No students for this school yet.</div>';l.slice(0,60).forEach(s=>{const d=document.createElement("div");d.className="item";const im=document.createElement("img");im.className="thumb";if(s.photo)im.src=s.photo;const t=document.createElement("span");t.innerHTML=esc(s.name)+" · "+esc(s.cls||"")+"<br><small>"+esc(s.teacher||"")+"</small>";
+ const p=document.createElement("button");p.className="btn g";p.textContent="👁";p.onclick=()=>{PID=s.id;vw("cd")};const f=document.createElement("button");f.className="btn g";f.textContent="✏️ Fix";f.onclick=()=>fix(s.id);d.append(im,t,p,f);o.appendChild(d)});if(l.length>60){const m=document.createElement("div");m.className="note";m.textContent="…and "+(l.length-60)+" more (use search)";o.appendChild(m)}}
+$("q").oninput=rL;
+function fix(id){const s=ALL.find(x=>x.id===id);if(!s)return;const w={...s};$("modal").style.display="flex";$("mc").innerHTML=`<h3>Fix details — ${esc(s.name)}</h3><div class="grid">${FLD.map(k=>`<div><label>${LBL[k]}</label><input data-k="${k}" value="${esc(w[k]||"")}"></div>`).join("")}</div><div class="row"><input type="file" id="fx" accept="image/*" class="hide"><button class="btn g" id="fxb">📷 Replace photo</button><button class="btn" id="fxs">Save</button><button class="btn g" id="fxd">Delete student</button><button class="btn g" id="fxc">Close</button></div>`;
+ document.querySelectorAll("#mc [data-k]").forEach(e=>e.oninput=()=>w[e.dataset.k]=e.value);$("fxc").onclick=()=>$("modal").style.display="none";$("fxb").onclick=()=>$("fx").click();$("fx").onchange=e=>{const f=e.target.files[0];f&&fit(URL.createObjectURL(f),u=>{w.photo=u;toast("Photo replaced — tap Save")})};
+ $("fxs").onclick=async()=>{Object.assign(s,w);await persist();if(s._g&&gsOn()){const o={...s};delete o._g;gsPost({action:"save",student:o}).then(j=>{if(!j.ok)toast("⚠ Sheet not updated: "+j.error)}).catch(()=>toast("⚠ Could not update the Google Sheet"))}$("modal").style.display="none";rEd()};
+ $("fxd").onclick=async()=>{if($("fxd").textContent!=="Delete student"){if(s._g&&gsOn())gsPost({action:"delete",id}).catch(()=>{});ALL=ALL.filter(x=>x.id!==id);await persist();$("modal").style.display="none";rEd();return}$("fxd").textContent="Tap again to delete";setTimeout(()=>{if($("fxd"))$("fxd").textContent="Delete student"},2500)}}
+$("modal").onclick=e=>{if(e.target.id==="modal")$("modal").style.display="none"};
+const sn2=s=>(s.name||"card").replace(/[^\w\u0900-\u097F-]+/g,"_").slice(0,40);
+$("dpng").onclick=async()=>{const l=mine(),s=l.find(x=>x.id===PID)||l[0];if(!s){toast("No students yet");return}await save2(sn2(s)+".png",b64((await R(s,1)).toDataURL("image/png")))};
+let failed=[];$("gall").onclick=async()=>{const l=mine();if(!l.length){toast("No students for this school yet");return}$("gall").disabled=true;failed=[];let ok=0;
+ for(let i=0;i<l.length;i++){try{if(!l[i].name||!l[i].cls)throw 0;await R(l[i],.35);ok++}catch(e){failed.push(l[i].name||"(no name)")}$("gb").style.width=((i+1)/l.length*100)+"%";$("gm").textContent=`Generating ${i+1} / ${l.length} · ✅ ${ok} · ❌ ${failed.length}`;if(i%10===9)await new Promise(r=>setTimeout(r))}
+ $("gm").textContent=`Done: ${ok} cards ready${failed.length?` · ${failed.length} need fixing (missing name/class): ${failed.slice(0,5).join(", ")}`:""}. Now download below.`;$("gall").disabled=false};
+$("zip").onclick=async()=>{const l=mine();if(!l.length)return;const z=new JSZip();for(let i=0;i<l.length;i++){z.file(`Class_${(l[i].cls||"NA").replace(/[^\w-]+/g,"_")}/${sn2(l[i])}-${i+1}.jpg`,(await R(l[i],1)).toDataURL("image/jpeg",.92).split(",")[1],{base64:true});$("gm").textContent=`Packing ZIP ${i+1} / ${l.length}`;if(i%10===9)await new Promise(r=>setTimeout(r))}await save2(sn2({name:SCH})+"-ID-Cards.zip",await z.generateAsync({type:"uint8array"}));$("gm").textContent="ZIP ready ✓"};
+$("sheet").onclick=async()=>{const l=mine();if(!l.length)return;const w=54,h=86,m=8,g=3,cols=Math.floor((210-2*m+g)/(w+g)),rows=Math.floor((297-2*m+g)/(h+g)),per=cols*rows,x0=(210-(cols*w+(cols-1)*g))/2,y0=(297-(rows*h+(rows-1)*g))/2,P=new jspdf.jsPDF({unit:"mm",format:"a4"});
+ for(let i=0;i<l.length;i++){if(i&&i%per===0)P.addPage();const k=i%per,x=x0+(k%cols)*(w+g),y=y0+Math.floor(k/cols)*(h+g);P.addImage((await R(l[i],1)).toDataURL("image/jpeg",.92),"JPEG",x,y,w,h);P.setDrawColor(190);P.setLineWidth(.1);P.rect(x,y,w,h);$("gm").textContent=`Building sheet ${i+1} / ${l.length}`;if(i%10===9)await new Promise(r=>setTimeout(r))}await save2(sn2({name:SCH})+"-A4-Sheet.pdf",new Uint8Array(P.output("arraybuffer")));$("gm").textContent=`Sheet ready ✓ (${per} cards per page) — print at 100% / actual size`};
+$("pdfall").onclick=async()=>{const l=mine();if(!l.length)return;const P=new jspdf.jsPDF({unit:"mm",format:[54,86]});for(let i=0;i<l.length;i++){if(i)P.addPage([54,86]);P.addImage((await R(l[i],1)).toDataURL("image/jpeg",.92),"JPEG",0,0,54,86);$("gm").textContent=`Building PDF ${i+1} / ${l.length}`;if(i%10===9)await new Promise(r=>setTimeout(r))}await save2(sn2({name:SCH})+"-ID-Cards.pdf",new Uint8Array(P.output("arraybuffer")));$("gm").textContent="PDF ready ✓"};
+
+let GS={url:"",key:""};try{GS=Object.assign(GS,JSON.parse(localStorage.getItem("nx_gs")||"{}"))}catch(e){}
+$("gsu").value=GS.url;$("gsk").value=GS.key;
+const gsOn=()=>/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(GS.url)&&GS.key;
+const gsPost=o=>fetch(GS.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(Object.assign({key:GS.key},o))}).then(r=>r.json());
+async function gsSync(manual){if(!gsOn()){if(manual)$("gst").textContent="Enter the URL and the admin key first.";return}
+ try{const r=await fetch(GS.url+"?action=all&key="+encodeURIComponent(GS.key)),j=await r.json();if(!j.ok){$("gst").textContent="⚠ "+(j.error||"Could not read the sheet");return}
+  const items=j.items.filter(x=>x&&x.id&&x.name).map(x=>Object.assign({},x,{ts:+x.ts||0,_g:1}));ALL=ALL.filter(s=>!s._g).concat(items);await persist();rEd();$("gst").textContent="☁ Synced "+items.length+" students · "+new Date().toLocaleTimeString()}catch(e){$("gst").textContent="⚠ Could not reach Google Sheet (check the URL and internet)."}}
+$("gss").onclick=()=>{GS={url:$("gsu").value.trim(),key:$("gsk").value};try{localStorage.setItem("nx_gs",JSON.stringify(GS))}catch(e){}gsSync(true)};
+setInterval(()=>{if(!document.hidden&&gsOn())gsSync(false)},30000);
+(async()=>{const d=await kvGet("all");if(d){ALL=d.ALL||[];SRC=d.SRC||[]}rEd();gsSync(false);if(!idbOK)toast("This browser blocks storage — use Save backup before closing.")})();
+</script></body></html>

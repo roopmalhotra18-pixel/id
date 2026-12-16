@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>NEXORA AI — School ID Card Studio</title>
+<meta name="claude:search" content="School student ID card generator: dashboard, multi-step student form, voice form filling in Hindi English Hinglish, Excel CSV bulk import, ID card design studio, per-card editing, bulk generation with progress, ZIP and PDF download. Powered by NEXORA AI.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&family=Poppins:wght@400;500;600;700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#070b18;--card:#ffffff12;--ink:#f4f6fb;--mut:#a9b3cc;--ac:#7c5cff;--ac2:#18c5b8;--line:#ffffff30;--inp:#ffffff10;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--bg:#f1f3fa;--card:#ffffffcc;--ink:#151a2e;--mut:#5b6580;--line:#1a1f3a26;--inp:#ffffff;color-scheme:light}}
+:root[data-theme="light"]{--bg:#f1f3fa;--card:#ffffffcc;--ink:#151a2e;--mut:#5b6580;--line:#1a1f3a26;--inp:#fff;color-scheme:light}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 Poppins,system-ui,sans-serif;overflow-x:hidden;background-image:radial-gradient(50vmax 50vmax at 5% 0,#7c5cff33,transparent 60%),radial-gradient(45vmax 45vmax at 100% 20%,#18c5b833,transparent 60%)}
+#app{display:flex;min-height:100vh}
+aside{width:210px;padding:18px 12px;border-right:1px solid var(--line);position:sticky;top:0;height:100vh;flex:none}
+.logo{font:700 22px Poppins;margin:2px 8px 16px;background:linear-gradient(90deg,var(--ac),var(--ac2));-webkit-background-clip:text;background-clip:text;color:transparent}
+aside button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--mut);padding:11px 14px;border-radius:12px;font:500 14px Poppins;cursor:pointer;margin-bottom:3px}
+aside button.on{background:linear-gradient(90deg,#7c5cff40,#18c5b830);color:var(--ink)}
+aside small{display:block;color:var(--mut);margin:18px 10px 0;font-size:10px;letter-spacing:.14em;text-transform:uppercase}
+main{flex:1;padding:22px 20px 60px;min-width:0;max-width:1100px}
+@media(max-width:760px){#app{flex-direction:column-reverse}aside{position:fixed;bottom:0;left:0;right:0;width:auto;height:auto;display:flex;gap:2px;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px));border:0;border-top:1px solid var(--line);background:var(--bg);z-index:20}aside button{text-align:center;padding:6px 2px;font-size:10px;margin:0;flex:1}.logo,aside small{display:none}main{padding-bottom:90px}}
+h2{font:600 22px Poppins;margin:0 0 4px}.sub{color:var(--mut);margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:16px;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.stat{padding:16px;border-radius:16px;border:1px solid var(--line);background:var(--card)}.stat b{font:700 28px Poppins;display:block}.stat span{color:var(--mut);font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.full{grid-column:1/-1}
+label{display:block;font-size:11px;color:var(--mut);margin:0 0 4px;letter-spacing:.04em}
+input,select,textarea{width:100%;background:var(--inp);color:var(--ink);border:1.2px solid var(--line);border-radius:12px;padding:11px 12px;font:16px Poppins;outline:none}
+input:focus,select:focus{border-color:var(--ac);box-shadow:0 0 0 3px #7c5cff33}input[type=color]{padding:2px;height:42px}input[type=checkbox]{width:auto}
+.miss{border-color:#ff5d6c!important;background:#ff5d6c14!important}
+.btn{background:linear-gradient(100deg,var(--ac),var(--ac2));color:#fff;border:0;border-radius:12px;padding:11px 18px;font:600 14px Poppins;cursor:pointer}
+.btn.g{background:var(--inp);color:var(--ink);border:1.2px solid var(--line)}.btn.big{padding:16px 26px;font-size:16px;width:100%}.btn:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ac),var(--ac2));transition:.3s}
+.steps{display:flex;gap:4px;margin:8px 0 14px;font-size:11px;color:var(--mut)}.steps span{flex:1;text-align:center;padding-bottom:4px;border-bottom:3px solid var(--line)}.steps span.on{color:var(--ink);border-color:var(--ac)}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}.gc{border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--card)}.gc img{width:100%;border-radius:8px;display:block}.gc div{font-size:12px;margin:6px 0 2px}.gc button{font-size:11px;padding:6px 9px;margin:2px 2px 0 0}
+table{border-collapse:collapse;width:100%;font-size:13px}th{color:var(--mut);text-align:left;font-weight:500;padding:6px;border-bottom:1px solid var(--line)}td{padding:5px 6px;border-bottom:1px solid var(--line)}td input{padding:6px 8px;font-size:13px}
+.tw{overflow-x:auto}.sec{display:none}.sec.on{display:block}.hide{display:none!important}
+#modal{position:fixed;inset:0;background:#000a;z-index:50;display:none;align-items:flex-start;justify-content:center;overflow-y:auto;padding:16px}
+#modal .card{max-width:900px;width:100%;background:var(--bg);margin:10px 0}
+#preview,#dpv{width:100%;max-width:520px;border-radius:12px;display:block;margin:0 auto;box-shadow:0 10px 40px #0006}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111c;color:#fff;padding:10px 18px;border-radius:12px;z-index:99;display:none;max-width:90vw}
+.chip{display:inline-block;background:var(--inp);border:1px solid var(--line);border-radius:20px;padding:2px 10px;margin:2px;font-size:12px}
+.mic{background:#e5384a!important}
+</style></head><body>
+<div id="app"><aside><div class="logo">NEXORA AI</div>
+<button class="on" data-s="dash">📊 Dashboard</button><button data-s="add">➕ Add student</button><button data-s="imp">📥 Bulk import</button><button data-s="des">🎨 Design</button><button data-s="cards">🪪 ID cards</button><button data-s="ver">✅ Verify</button><small>Powered by NEXORA AI</small></aside>
+<main>
+<section id="dash" class="sec on"><h2>Dashboard</h2><div class="sub">Your school's ID card workspace</div><div class="stats" id="st"></div>
+<div class="row"><button class="btn" data-go="add">➕ Create new ID card</button><button class="btn g" data-go="cards">Manage ID cards</button><button class="btn g" data-go="imp">Bulk generate</button></div>
+<div class="card"><input id="gs" placeholder="🔎 Search student by name, admission number or class…"><div id="gr"></div></div>
+<div class="grid"><div class="card"><b>Recently added</b><div id="ra"></div></div><div class="card"><b>Recently generated</b><div id="rg"></div></div></div></section>
+
+<section id="add" class="sec"><h2>Add student</h2><div class="sub">Fill 6 quick steps — or just speak.</div><div class="card"><div class="steps" id="ps"></div><div class="bar"><i id="pb"></i></div>
+<div class="row"><button class="btn mic" id="mic">🎤 Speak details</button><select id="vl" style="width:auto"><option value="hi-IN">हिन्दी / Hinglish</option><option value="en-IN">English</option></select><span id="vh" style="color:var(--mut);font-size:12px"></span></div>
+<div id="pg"></div><div class="row"><button class="btn g" id="bk">← Back</button><button class="btn" id="nx">Next →</button><button class="btn g" id="dr">Save draft</button><button class="btn hide" id="sb">Submit student</button></div></div></section>
+
+<section id="imp" class="sec"><h2>Bulk import</h2><div class="sub">Upload Excel or CSV with 100–1000+ students.</div>
+<div class="card"><div class="row"><button class="btn g" id="tpl">⬇ Download Excel template</button><input type="file" id="xf" accept=".xlsx,.xls,.csv" class="hide"><button class="btn" id="xb">Upload Excel / CSV</button><input type="file" id="zf" accept=".zip" class="hide"><button class="btn g" id="zb">Upload photos ZIP</button></div><div class="sub" style="margin:0">Photo ZIP: name each image with the admission number or student ID (e.g. 1025.jpg).</div></div>
+<div class="card hide" id="ic"><div id="im"></div><div id="rp" class="sub"></div><div class="tw"><table id="it"></table></div><div class="row"><button class="btn" id="ia">Import all valid students</button></div></div></section>
+
+<section id="des" class="sec"><h2>ID card design studio</h2><div class="sub">Every card uses this design. Individual cards can override it.</div>
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><div class="grid" id="df"></div><div class="row" id="tp"></div><div class="row"><input id="tn" placeholder="Template name" style="flex:1"><button class="btn g" id="ts">Save as new template</button></div><div id="tl"></div></div>
+<div class="card"><canvas id="dpv"></canvas><div class="sub" style="text-align:center;margin-top:8px">Live preview</div></div></div></section>
+
+<section id="cards" class="sec"><h2>Generated ID cards</h2><div class="sub" id="cs"></div>
+<div class="card"><button class="btn big" id="ga">✨ GENERATE ALL STUDENT ID CARDS</button><div class="bar"><i id="gb"></i></div><div id="gm" class="sub"></div><div class="row"><button class="btn g" id="rt" >Retry failed</button><button class="btn g" id="zp">⬇ All cards ZIP (by class)</button><button class="btn g" id="pf">⬇ All cards PDF</button></div></div>
+<div class="card"><div class="grid"><div><label>Class</label><select id="fc"></select></div><div><label>Section</label><select id="fs"></select></div><div><label>Session</label><select id="fy"></select></div><div><label>Name / admission no.</label><input id="fq"></div></div></div>
+<div class="gal" id="gal"></div><div class="row"><button class="btn g" id="pp">← Prev</button><span id="pn"></span><button class="btn g" id="pn2">Next →</button></div></section>
+
+<section id="ver" class="sec"><h2>Verify card</h2><div class="sub">Shows only school-approved details. Parent contact is never shown.</div><div class="card"><div class="row"><input id="vi" placeholder="Admission no. or card code"><button class="btn" id="vb">Verify</button></div><div id="vr"></div></div></section>
+</main></div>
+<div id="modal"><div class="card" id="mc"></div></div><div class="toast" id="tt"></div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],K="nexora_school_ids_v2";
+let S={students:[],design:{},templates:[]},dl=null,sample=null,warned=false;
+try{S=Object.assign(S,JSON.parse(localStorage.getItem(K)||"{}"))}catch(e){}
+const DEF={school:"Your School Name",addr:"School address, City",motto:"",web:"",contact:"",c1:"#0b2a6f",c2:"#1f5fd1",bg:"#ffffff",txt:"#141a2e",bw:8,bc:"#d4af6a",font:"Poppins",orient:"H",size:"cr80",cw:85.6,ch:54,shape:"round",qr:true,logo:"",sign:""};
+S.design=Object.assign({},DEF,S.design);
+function save(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){if(!warned){warned=true;toast("Browser storage is full. Download your cards (ZIP) and remove old students.")}}}
+function toast(m){const t=$("#tt");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3800)}
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const F=[["name","Student full name","text",0],["dob","Date of birth","date",0],["gender","Gender","sel",0,["","Male","Female","Other"]],["blood","Blood group","sel",0,["","A+","A-","B+","B-","AB+","AB-","O+","O-"]],["nat","Nationality","text",0],["sid","Student ID","text",0],["adm","Admission number","text",0],
+["school","School name","text",1],["session","Academic session","text",1],["cls","Class","text",1],["sec","Section","text",1],["roll","Roll number","text",1],["house","House","text",1],["stream","Stream","text",1],
+["father","Father's name","text",2],["mother","Mother's name","text",2],["guardian","Guardian name","text",2],["pmobile","Parent mobile","tel",2],["emobile","Emergency contact","tel",2],
+["addr","Full address","text",3],["city","City","text",3],["state","State","text",3],["pin","PIN code","text",3]];
+const REQ=["name","adm","cls"],PG=["Personal","Academic","Parent","Address","Documents","Review"];
+const uid=()=>"NX"+Date.now().toString(36).toUpperCase()+Math.random().toString(36).slice(2,5).toUpperCase();
+function show(id){$$(".sec").forEach(s=>s.classList.toggle("on",s.id===id));$$("aside button").forEach(b=>b.classList.toggle("on",b.dataset.s===id));window.scrollTo(0,0);({dash:rDash,des:rDes,cards:rCards,add:rForm})[id]?.()}
+$$("aside button").forEach(b=>b.onclick=()=>show(b.dataset.s));$$("[data-go]").forEach(b=>b.onclick=()=>show(b.dataset.go));
+const subm=()=>S.students.filter(s=>s.status!=="draft");
+/* ---------- dashboard ---------- */
+function li(s,k){const d=document.createElement("div");d.style.cssText="padding:6px 0;border-bottom:1px solid var(--line);cursor:pointer";d.textContent=s.name+" · "+(s.cls||"")+(s.sec||"")+" · "+(s.adm||"—");d.onclick=()=>editCard(s.id);return d}
+function rDash(){const a=subm(),g=a.filter(s=>s.gen);$("#st").innerHTML=[["Registered students",a.length],["Generated ID cards",g.length],["Pending cards",a.length-g.length],["Classes",new Set(a.map(s=>s.cls)).size],["Drafts",S.students.length-a.length]].map(x=>`<div class="stat"><b>${x[1]}</b><span>${x[0]}</span></div>`).join("");
+ const f=(l,id)=>{const o=$(id);o.textContent="";l.slice(0,5).forEach(s=>o.appendChild(li(s)));if(!l.length)o.textContent="Nothing yet"};f([...a].sort((x,y)=>y.created-x.created),"#ra");f([...g].sort((x,y)=>y.gen-x.gen),"#rg");sr()}
+function sr(){const q=$("#gs").value.toLowerCase(),o=$("#gr");o.textContent="";if(!q)return;subm().filter(s=>JSON.stringify([s.name,s.adm,s.cls,s.sec]).toLowerCase().includes(q)).slice(0,8).forEach(s=>o.appendChild(li(s)))}
+$("#gs").oninput=sr;
+/* ---------- multi-step form ---------- */
+let cur={},step=0,editing=null;
+function fresh(){cur={school:S.design.school!==DEF.school?S.design.school:"",session:S.last?.session||""};step=0}fresh();
+function inp(f,o){const [k,l,t,,op]=f,v=o[k]||"";return `<div><label>${l}${REQ.includes(k)?" *":""}</label>${t==="sel"?`<select data-k="${k}">${op.map(x=>`<option ${x===v?"selected":""}>${x}</option>`).join("")}</select>`:`<input data-k="${k}" type="${t}" value="${esc(v)}">`}</div>`}
+function rForm(){$("#ps").innerHTML=PG.map((p,i)=>`<span class="${i<=step?"on":""}">${i+1}. ${p}</span>`).join("");$("#pb").style.width=((step+1)/6*100)+"%";
+ const o=$("#pg");let h="";if(step<4){h=`<div class="grid">${F.filter(f=>f[3]===step).map(f=>inp(f,cur)).join("")}</div>`;if(step===0)h+=`<div class="row"><div id="ph" style="width:80px;height:100px;border-radius:12px;border:1px dashed var(--line);background:center/cover ${cur.photo?`url(${cur.photo})`:"none"}"></div><input type="file" id="pf1" accept="image/*" class="hide"><button class="btn g" id="pc">📷 Take / choose photo</button></div>`}
+ else if(step===4)h=`<p class="sub">Student photograph is added on step 1. Optional documents (file names are recorded with the student):</p><div class="grid">${["Birth certificate","Admission proof","Other documents"].map((l,i)=>`<div><label>${l} (optional)</label><input type="file" data-d="${i}"></div>`).join("")}</div>`;
+ else h=`<p class="sub">Review everything. Red = required and missing. You can edit any field here.</p><div class="grid">${F.map(f=>inp(f,cur)).join("")}</div>`;
+ o.innerHTML=h;$$("#pg [data-k]").forEach(e=>{e.oninput=()=>{cur[e.dataset.k]=e.value;e.classList.remove("miss")};if(step===5&&REQ.includes(e.dataset.k)&&!e.value)e.classList.add("miss")});
+ $$("#pg [data-d]").forEach(e=>e.onchange=()=>{(cur.docs=cur.docs||[])[e.dataset.d]=e.files[0]?.name||""});
+ if($("#pc")){$("#pc").onclick=()=>$("#pf1").click();$("#pf1").onchange=e=>{const f=e.target.files[0];f&&fit(URL.createObjectURL(f),u=>{cur.photo=u;$("#ph").style.backgroundImage=`url(${u})`})}}
+ $("#bk").classList.toggle("hide",step===0);$("#nx").classList.toggle("hide",step===5);$("#sb").classList.toggle("hide",step!==5)}
+function fit(src,cb){const im=new Image();im.onload=()=>{const c=document.createElement("canvas");c.width=140;c.height=175;const x=c.getContext("2d"),s=Math.max(140/im.width,175/im.height);x.drawImage(im,(140-im.width*s)/2,(175-im.height*s)/2,im.width*s,im.height*s);cb(c.toDataURL("image/jpeg",.6))};im.src=src}
+$("#nx").onclick=()=>{step=Math.min(5,step+1);rForm()};$("#bk").onclick=()=>{step=Math.max(0,step-1);rForm()};
+function commit(status){const miss=REQ.filter(k=>!cur[k]);if(status==="submitted"&&miss.length){toast("Missing: "+miss.map(k=>F.find(f=>f[0]===k)[1]).join(", "));step=5;rForm();return}
+ if(status==="submitted"&&cur.adm&&S.students.some(s=>s.adm===cur.adm&&s.id!==cur.id)){toast("A student with this admission number already exists.");return}
+ const s=Object.assign({},cur,{id:cur.id||uid(),status,created:cur.created||Date.now(),ov:cur.ov||{},hist:cur.hist||[],gen:0});const i=S.students.findIndex(x=>x.id===s.id);i<0?S.students.push(s):S.students[i]=s;S.last={session:cur.session};save();
+ toast(status==="draft"?"Draft saved":"Student submitted ✓ — add the next one");fresh();rForm()}
+$("#dr").onclick=()=>{if(!cur.name){toast("Enter at least the name to save a draft");return}commit("draft")};$("#sb").onclick=()=>commit("submitted");
+/* ---------- voice ---------- */
+const MON={january:1,february:2,march:3,april:4,may:5,june:6,july:7,august:8,september:9,october:10,november:11,december:12,jan:1,feb:2,mar:3,apr:4,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+function pdate(s){s=(s||"").toLowerCase();let m=s.match(/(\d{1,2})\s*(?:st|nd|rd|th)?\s*(?:of\s*)?([a-z]+)\s*,?\s*(\d{4})/);if(m&&MON[m[2]])return m[3]+"-"+String(MON[m[2]]).padStart(2,"0")+"-"+m[1].padStart(2,"0");m=s.match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);if(m)return m[3]+"-"+m[2].padStart(2,"0")+"-"+m[1].padStart(2,"0");m=s.match(/(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:""}
+const KW=[["dob","date of birth|birth date|dob|जन्म तिथि|जन्मतिथि|janm tithi"],["adm","admission number|admission no|admission|एडमिशन नंबर"],["roll","roll number|roll no|roll|रोल नंबर|रोल"],["father","father's name|father name|father|पिता का नाम|पिता|papa"],["mother","mother's name|mother name|mother|माता का नाम|माता|mummy"],["guardian","guardian name|guardian|अभिभावक"],["pmobile","parent mobile|mobile number|mobile|phone number|phone|मोबाइल|फोन"],["cls","class|कक्षा|क्लास"],["sec","section|सेक्शन"],["blood","blood group|blood|ब्लड ग्रुप"],["name","student name|name|naam|नाम"]];
+const KM={};KW.forEach(([k,a])=>a.split("|").forEach(w=>KM[w]=k));
+const KR=new RegExp("(?<![\\p{L}\\p{N}])("+Object.keys(KM).sort((a,b)=>b.length-a.length).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|")+")(?![\\p{L}\\p{N}])","giu");
+function parseOne(t){const ms=[...t.matchAll(KR)],o={};ms.forEach((m,i)=>{const k=KM[m[1].toLowerCase()];let v=t.slice(m.index+m[0].length,i+1<ms.length?ms[i+1].index:undefined).replace(/^[\s:,-]*(is|hai|है)?[\s:,-]*/i,"").replace(/[\s,.]*(and|और)?[\s,.]*$/i,"").trim();if(!v||o[k])return;
+ if(k==="dob")v=pdate(v);else if(k==="cls"){const d=v.match(/\d+|[ivx]+\b/i);v=d?d[0].toUpperCase():v}else if(k==="sec")v=v[0].toUpperCase();else if(k==="roll")v=(v.match(/\d+/)||[""])[0];else if(k==="pmobile")v=v.replace(/\D/g,"");else if(["name","father","mother","guardian"].includes(k))v=v.replace(/\b\p{L}/gu,c=>c.toUpperCase());if(v)o[k]=v});return o}
+function parseVoice(t){const parts=t.split(/(?=student name|विद्यार्थी का नाम|student ka naam)/i).filter(x=>x.trim());return parts.map(parseOne).filter(o=>Object.keys(o).length)}
+let vr=null;$("#mic").onclick=()=>{const S0=window.SpeechRecognition||window.webkitSpeechRecognition;if(!S0){$("#vh").textContent="Voice input isn't supported in this browser.";return}
+ if(vr){vr.stop();return}vr=new S0;vr.lang=$("#vl").value;vr.interimResults=false;$("#mic").textContent="■ Listening…";
+ vr.onresult=e=>voiceModal(e.results[0][0].transcript);vr.onerror=()=>{$("#vh").textContent="Microphone blocked or unavailable — please type."};vr.onend=()=>{vr=null;$("#mic").textContent="🎤 Speak details"};vr.start()};
+function voiceModal(t){const L=parseVoice(t);const m=$("#mc");$("#modal").style.display="flex";
+ if(!L.length){m.innerHTML=`<h2>Voice input</h2><p>Heard: “${esc(t)}”</p><p>No fields recognised. Try: “Student name Rahul Sharma, date of birth 15 August 2012, class 8, section B, roll number 25, father’s name Rajesh Sharma”.</p><button class="btn g" onclick="cm()">Close</button>`;return}
+ m.innerHTML=`<h2>Confirm voice details</h2><p class="sub">Heard: “${esc(t)}”. Check and edit before saving — nothing is assumed.</p>`+L.map((o,i)=>`<div class="card"><b>Student ${i+1}${i?" (saved as draft)":""}</b><div class="grid">${Object.keys(o).map(k=>`<div><label>${F.find(f=>f[0]===k)[1]}</label><input data-i="${i}" data-k="${k}" value="${esc(o[k])}"></div>`).join("")}</div><div>Missing: ${REQ.filter(k=>!o[k]).map(k=>`<span class="chip" style="border-color:#ff5d6c">${F.find(f=>f[0]===k)[1]}</span>`).join("")||"none"}</div></div>`).join("")+`<div class="row"><button class="btn" id="va">Confirm &amp; fill</button><button class="btn g" onclick="cm()">Cancel</button></div>`;
+ $("#va").onclick=()=>{$$("#mc [data-i]").forEach(e=>{L[e.dataset.i][e.dataset.k]=e.value});Object.assign(cur,L[0]);L.slice(1).forEach(o=>{S.students.push(Object.assign({school:cur.school,session:cur.session},o,{id:uid(),status:"draft",created:Date.now(),ov:{},hist:[],gen:0}))});save();cm();rForm();toast("Form filled"+(L.length>1?" · "+(L.length-1)+" more saved as drafts":""))}}
+function cm(){$("#modal").style.display="none"}$("#modal").onclick=e=>{if(e.target.id==="modal")cm()};
+/* ---------- bulk import ---------- */
+const AL={name:["name","student name","full name"],dob:["dob","date of birth","birth"],gender:["gender","sex"],blood:["blood"],nat:["nationality"],sid:["student id","studentid"],adm:["admission","adm"],school:["school"],session:["session","year"],cls:["class","grade"],sec:["section","sec"],roll:["roll"],house:["house"],stream:["stream"],father:["father"],mother:["mother"],guardian:["guardian"],pmobile:["parent mobile","mobile","phone","contact"],emobile:["emergency"],addr:["address"],city:["city"],state:["state"],pin:["pin","zip"]};
+let IM=[],MAP=[];
+$("#tpl").onclick=async()=>{const ws=XLSX.utils.aoa_to_sheet([F.map(f=>f[1]),["Rahul Sharma","2012-08-15","Male","B+","Indian","S1025","1025","Your School","2026-27","8","B","25","Blue","","Rajesh Sharma","Sunita Sharma","","9876543210","9876500000","12 Civic Centre","Bhilai","Chhattisgarh","490026"]]),wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Students");await save2("student-template.xlsx",XLSX.write(wb,{type:"array",bookType:"xlsx"}))};
+async function save2(n,d){try{await dl.save({filename:n,data:d instanceof Uint8Array?d:new Uint8Array(d)})}catch(e){toast("Download is not available here.")}}
+$("#xb").onclick=()=>$("#xf").click();
+$("#xf").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const wb=XLSX.read(await f.arrayBuffer(),{type:"array",cellDates:false}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:""}).filter(r=>r.some(c=>String(c).trim()));
+ if(rows.length<2){toast("The file has no student rows.");return}
+ MAP=rows[0].map(h=>{h=String(h).toLowerCase();const k=Object.keys(AL).find(k=>AL[k].some(a=>h.includes(a)));return k||""});
+ IM=rows.slice(1).map(r=>{const o={};MAP.forEach((k,i)=>{if(k&&r[i]!=="")o[k]=String(r[i]).trim()});if(o.dob){const d=pdate(o.dob);if(d)o.dob=d}return o});rImp()}catch(x){toast("Could not read this file.")}e.target.value=""};
+function chk(o,i){const p=[];REQ.forEach(k=>{if(!o[k])p.push("missing "+k)});if(o.adm&&(S.students.some(s=>s.adm===o.adm)||IM.findIndex(x=>x.adm===o.adm)<i))p.push("duplicate");return p}
+function rImp(){$("#ic").classList.remove("hide");const bad=IM.map(chk),ok=bad.filter(b=>!b.length).length;
+ $("#im").innerHTML="<b>Column mapping</b>: "+MAP.map(k=>k?`<span class="chip">${F.find(f=>f[0]===k)[1]}</span>`:`<span class="chip" style="border-color:#ff5d6c">unmapped</span>`).join("");
+ $("#rp").textContent=`${IM.length} rows · ${ok} ready · ${IM.length-ok} need attention (missing name / admission no. / class, or duplicate admission no.). Edit cells below — showing first 100 rows.`;
+ const cols=["name","adm","cls","sec","roll","dob","father","pmobile"];$("#it").innerHTML="<tr><th>#</th>"+cols.map(c=>`<th>${F.find(f=>f[0]===c)[1]}</th>`).join("")+"<th>Status</th></tr>"+IM.slice(0,100).map((o,i)=>`<tr><td>${i+1}</td>${cols.map(c=>`<td><input data-r="${i}" data-c="${c}" value="${esc(o[c]||"")}" class="${REQ.includes(c)&&!o[c]?"miss":""}"></td>`).join("")}<td>${bad[i].length?'<span style="color:#ff5d6c">'+bad[i].join(", ")+"</span>":"✓ ok"}</td></tr>`).join("");
+ $$("#it input").forEach(e=>e.onchange=()=>{IM[e.dataset.r][e.dataset.c]=e.value;rImp()})}
+$("#ia").onclick=()=>{let n=0,sk=0;IM.forEach((o,i)=>{if(chk(o,i).length){sk++;return}S.students.push(Object.assign({school:S.design.school,session:""},o,{id:uid(),status:"submitted",created:Date.now(),ov:{},hist:[],gen:0}));n++});IM=IM.filter((o,i)=>chk(o,i).length&&false);save();$("#ic").classList.add("hide");toast(`Imported ${n} students${sk?` · ${sk} skipped (see report)`:""}`)};
+$("#zb").onclick=()=>$("#zf").click();
+$("#zf").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const z=await JSZip.loadAsync(f);let n=0;for(const nm of Object.keys(z.files)){const zf=z.files[nm];if(zf.dir||!/\.(jpe?g|png|webp)$/i.test(nm))continue;const base=nm.split("/").pop().replace(/\.[^.]+$/,"").toLowerCase(),st=S.students.find(s=>String(s.adm).toLowerCase()===base||String(s.sid).toLowerCase()===base);if(!st)continue;const b=await zf.async("base64");await new Promise(r=>fit("data:image/"+(nm.split(".").pop().toLowerCase().replace("jpg","jpeg"))+";base64,"+b,u=>{st.photo=u;st.gen=0;n++;r()}))}save();toast(n+" photos matched to students")}catch(x){toast("Could not read the ZIP.")}e.target.value=""};
+/* ---------- card renderer ---------- */
+const QC={};function qr(t){if(QC[t])return QC[t];const d=document.createElement("div");new QRCode(d,{text:t,width:200,height:200,correctLevel:QRCode.CorrectLevel.M});return QC[t]=d.querySelector("canvas")}
+const li2=u=>new Promise(k=>{if(!u)return k(null);const i=new Image();i.onload=()=>k(i);i.onerror=()=>k(null);i.src=u});
+const dim=d=>{let w=d.size==="custom"?d.cw:85.6,h=d.size==="custom"?d.ch:54;if(d.orient==="V"&&w>h)[w,h]=[h,w];if(d.orient==="H"&&h>w)[w,h]=[h,w];return[w,h]};
+function rr(x,a,b,w,h,r){x.beginPath();x.roundRect(a,b,w,h,r)}
+async function R(st,sc=1,over){const d=Object.assign({},S.design,st.ov||{},over||{}),[mw,mh]=dim(d),W=Math.round(mw*11.81*sc),H=Math.round(mh*11.81*sc),V=d.orient==="V";
+ try{await document.fonts.load(`700 20px "${d.font}"`)}catch(e){}
+ const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d"),[ph,lg,sg]=await Promise.all([li2(st.photo),li2(d.logo),li2(d.sign)]),F2=`"${d.font}",sans-serif`;
+ x.fillStyle=d.bg;rr(x,0,0,W,H,H*.04);x.fill();x.save();rr(x,0,0,W,H,H*.04);x.clip();
+ const hh=H*(V?.17:.22),g=x.createLinearGradient(0,0,W,hh);g.addColorStop(0,d.c1);g.addColorStop(1,d.c2);x.fillStyle=g;x.fillRect(0,0,W,hh);x.fillStyle=d.bc;x.fillRect(0,hh,W,H*.012);
+ const lr=hh*.36;if(lg){x.save();x.beginPath();x.arc(W*.06+lr,hh/2,lr,0,7);x.fillStyle="#fff";x.fill();x.clip();const s=Math.min(lr*2/lg.width,lr*2/lg.height);x.drawImage(lg,W*.06+lr-lg.width*s/2,hh/2-lg.height*s/2,lg.width*s,lg.height*s);x.restore()}
+ const tx=W*.06+(lg?lr*2+W*.03:0);x.fillStyle="#fff";x.textAlign="left";x.font=`700 ${hh*.3}px ${F2}`;x.fillText((d.school||"").toUpperCase(),tx,hh*.48,W-tx-W*.04);x.font=`500 ${hh*.15}px ${F2}`;x.fillStyle="#ffffffd0";x.fillText(d.addr||"",tx,hh*.74,W-tx-W*.04);
+ const L=[["Class",[st.cls,st.sec].filter(Boolean).join(" - ")],["Roll No",st.roll],["Adm No",st.adm],["DOB",st.dob],["Blood",st.blood],["Father",st.father],["Phone",st.emobile||st.pmobile]].filter(a=>a[1]);
+ const pw=V?W*.46:W*.26,pH=V?H*.27:H*.5,px=V?(W-pw)/2:W*.05,py=hh+H*(V?.04:.08);
+ const shp=()=>d.shape==="circle"?(x.beginPath(),x.ellipse(px+pw/2,py+pH/2,pw/2,pH/2,0,0,7)):d.shape==="square"?rr(x,px,py,pw,pH,0):rr(x,px,py,pw,pH,pw*.1);
+ x.save();shp();x.fillStyle="#e4e7ee";x.fill();x.clip();if(ph){const s=Math.max(pw/ph.width,pH/ph.height);x.drawImage(ph,px+(pw-ph.width*s)/2,py+(pH-ph.height*s)/2,ph.width*s,ph.height*s)}else{x.fillStyle=d.c1;x.font=`700 ${pH*.4}px ${F2}`;x.textAlign="center";x.fillText((st.name||"?").trim()[0].toUpperCase(),px+pw/2,py+pH*.68)}x.restore();x.strokeStyle=d.c1;x.lineWidth=d.bw*sc*.7;shp();x.stroke();x.textAlign="left";
+ const nx=V?W*.07:W*.35,ny=V?py+pH+H*.06:hh+H*.14,nw=V?W*.86:W*.6;x.fillStyle=d.c1;x.font=`700 ${H*(V?.04:.075)}px ${F2}`;if(V)x.textAlign="center";x.fillText((st.name||"").toUpperCase(),V?W/2:nx,ny,nw);x.textAlign="left";
+ const fs=H*(V?.024:.04),lh=fs*1.75;L.forEach((a,i)=>{const yy=ny+H*(V?.04:.05)+i*lh;if(!V&&yy>H*.84)return;x.fillStyle=d.txt+"99";x.font=`500 ${fs*.8}px ${F2}`;x.fillText(a[0].toUpperCase(),nx,yy);x.fillStyle=d.txt;x.font=`600 ${fs}px ${F2}`;x.fillText(String(a[1]),nx+W*(V?.22:.17),yy,nw-W*.2)});
+ if(d.qr){const q=H*(V?.14:.28),qx=W-q-W*.05,qy=V?H-q-H*.1:H*.58;x.fillStyle="#fff";rr(x,qx-4,qy-4,q+8,q+8,6);x.fill();x.drawImage(qr("NXID:"+(st.id||"demo")),qx,qy,q,q)}
+ if(sg){const s=Math.min(W*.18/sg.width,H*.09/sg.height);x.drawImage(sg,V?W*.06:W*.35,H*(V?.84:.78),sg.width*s,sg.height*s)}
+ const fh=H*.075;x.fillStyle=d.c1;x.fillRect(0,H-fh,W,fh);x.fillStyle="#fff";x.font=`500 ${fh*.38}px ${F2}`;x.textAlign="center";x.fillText([d.motto,d.web,d.contact].filter(Boolean).join("  ·  ")||"Powered by NEXORA AI",W/2,H-fh*.36,W*.94);x.restore();
+ if(d.bw>0){x.strokeStyle=d.bc;x.lineWidth=d.bw*sc;rr(x,d.bw*sc/2,d.bw*sc/2,W-d.bw*sc,H-d.bw*sc,H*.04);x.stroke()}return c}
+/* ---------- design studio ---------- */
+const DF=[["school","School name","text"],["addr","Address","text"],["motto","School motto","text"],["web","Website","text"],["contact","Contact info","text"],["c1","Header colour 1","color"],["c2","Header colour 2 (gradient)","color"],["bg","Background","color"],["txt","Text colour","color"],["bc","Border colour","color"],["bw","Border width","range"],["font","Font","sel",["Poppins","Oswald","Georgia","Arial"]],["orient","Layout","sel",["H","V"],["Horizontal","Vertical"]],["size","Card size","sel",["cr80","custom"],["CR80 (85.6×54 mm)","Custom"]],["cw","Width (mm)","number"],["ch","Height (mm)","number"],["shape","Photo shape","sel",["round","circle","square"],["Rounded","Circle","Square"]],["qr","Show QR code","chk"]];
+const TPL=[["Royal Navy",{c1:"#0b2a6f",c2:"#1f5fd1",bg:"#ffffff",txt:"#141a2e",bc:"#d4af6a",font:"Poppins",shape:"round"}],["Emerald",{c1:"#0b6b4a",c2:"#2fbf71",bg:"#f7fffb",txt:"#10261c",bc:"#0b6b4a",font:"Poppins",shape:"circle"}],["Crimson",{c1:"#8b0d2c",c2:"#e0405e",bg:"#fffafa",txt:"#2b0e16",bc:"#8b0d2c",font:"Oswald",shape:"square"}],["Midnight",{c1:"#12122b",c2:"#5b3fd6",bg:"#161628",txt:"#eef0ff",bc:"#c4a85a",font:"Poppins",shape:"round"}]];
+function upl(id,key){const i=document.createElement("input");i.type="file";i.accept="image/*";i.onchange=()=>{const f=i.files[0];if(!f)return;const im=new Image();im.onload=()=>{const c=document.createElement("canvas"),k=Math.min(1,300/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;c.getContext("2d").drawImage(im,0,0,c.width,c.height);S.design[key]=c.toDataURL("image/png");save();dp()};im.src=URL.createObjectURL(f)};i.click()}
+function rDes(){const d=S.design;$("#df").innerHTML=DF.map(([k,l,t,op,ol])=>`<div class="${t==="text"?"full":""}"><label>${l}</label>${t==="sel"?`<select data-d="${k}">${op.map((o,i)=>`<option value="${o}" ${d[k]===o?"selected":""}>${(ol||op)[i]}</option>`).join("")}</select>`:t==="chk"?`<input type="checkbox" data-d="${k}" ${d[k]?"checked":""}>`:`<input data-d="${k}" type="${t}" value="${esc(d[k])}" ${t==="range"?'min="0" max="24"':""}>`}</div>`).join("")+`<div class="full row"><button class="btn g" id="ul">Upload school logo</button><button class="btn g" id="us">Upload principal signature</button></div>`;
+ $$("#df [data-d]").forEach(e=>e.oninput=e.onchange=()=>{const k=e.dataset.d;S.design[k]=e.type==="checkbox"?e.checked:e.type==="number"||e.type==="range"?+e.value:e.value;save();dp()});$("#ul").onclick=()=>upl(0,"logo");$("#us").onclick=()=>upl(0,"sign");
+ $("#tp").innerHTML="";TPL.forEach(([n,t])=>{const b=document.createElement("button");b.className="btn g";b.textContent=n;b.onclick=()=>{Object.assign(S.design,t);save();rDes()};$("#tp").appendChild(b)});rtl();dp()}
+function rtl(){const o=$("#tl");o.textContent="";S.templates.forEach((t,i)=>{const d=document.createElement("div");d.className="row";d.innerHTML=`<span style="flex:1">${esc(t.n)}</span>`;const a=document.createElement("button");a.className="btn g";a.textContent="Use";a.onclick=()=>{Object.assign(S.design,t.d);save();rDes()};const x=document.createElement("button");x.className="btn g";x.textContent="Delete";x.onclick=()=>{S.templates.splice(i,1);save();rtl()};d.append(a,x);o.appendChild(d)})}
+$("#ts").onclick=()=>{const n=$("#tn").value.trim();if(!n){toast("Name the template first");return}S.templates.push({n,d:{...S.design}});save();$("#tn").value="";rtl();toast("Template saved")};
+async function dp(){const st=subm()[0]||{name:"Student Name",cls:"8",sec:"B",roll:"25",adm:"1025",dob:"2012-08-15",blood:"B+",father:"Parent Name",emobile:"9876543210",id:"demo"},c=await R(st,.6),t=$("#dpv");t.width=c.width;t.height=c.height;t.getContext("2d").drawImage(c,0,0)}
+/* ---------- cards: generate / gallery / edit ---------- */
+let page=0,failed=[];const PS=12;
+const fl=()=>{const c=$("#fc").value,s=$("#fs").value,y=$("#fy").value,q=$("#fq").value.toLowerCase();return subm().filter(r=>(!c||r.cls===c)&&(!s||r.sec===s)&&(!y||r.session===y)&&(!q||(r.name+" "+r.adm).toLowerCase().includes(q)))};
+function opts(id,k){const e=$(id),v=e.value,u=[...new Set(subm().map(r=>r[k]).filter(Boolean))].sort();e.innerHTML='<option value="">All</option>'+u.map(x=>`<option ${x===v?"selected":""}>${esc(x)}</option>`).join("")}
+function rCards(){opts("#fc","cls");opts("#fs","sec");opts("#fy","session");const a=subm();$("#cs").textContent=`${a.length} students · ${a.filter(s=>s.gen).length} cards generated`;gal()}
+["#fc","#fs","#fy","#fq"].forEach(i=>$(i).oninput=()=>{page=0;gal()});
+async function gal(){const l=fl(),o=$("#gal"),mx=Math.max(0,Math.ceil(l.length/PS)-1);page=Math.min(page,mx);o.textContent="";$("#pn").textContent=`Page ${page+1} / ${mx+1}`;
+ for(const s of l.slice(page*PS,page*PS+PS)){const d=document.createElement("div");d.className="gc";const im=document.createElement("img");d.appendChild(im);d.insertAdjacentHTML("beforeend",`<div><b>${esc(s.name)}</b><br>Adm ${esc(s.adm)} · Class ${esc(s.cls)}${esc(s.sec||"")} ${s.gen?"✅":"⏳"}</div>`);
+  [["Edit",()=>editCard(s.id)],["Preview",()=>prev(s)],["Download",()=>one(s)],["Print",()=>one(s,1)],["Regenerate",async()=>{s.gen=Date.now();save();gal();toast("Regenerated")}],["Delete",()=>{if(confirm0(s)){S.students=S.students.filter(x=>x.id!==s.id);save();rCards()}}]].forEach(([n,f])=>{const b=document.createElement("button");b.className="btn g";b.textContent=n;b.onclick=f;d.appendChild(b)});o.appendChild(d);R(s,.4).then(c=>im.src=c.toDataURL("image/jpeg",.8))}}
+const arm={};function confirm0(s){if(arm[s.id]){return true}arm[s.id]=1;toast("Tap Delete again to confirm");setTimeout(()=>delete arm[s.id],3000);return false}
+$("#pp").onclick=()=>{page=Math.max(0,page-1);gal()};$("#pn2").onclick=()=>{page++;gal()};
+async function prev(s){$("#modal").style.display="flex";$("#mc").innerHTML='<canvas id="pvx" style="width:100%;max-width:640px;display:block;margin:auto;border-radius:12px"></canvas><div class="row"><button class="btn g" onclick="cm()">Close</button></div>';const c=await R(s,1),t=$("#pvx");t.width=c.width;t.height=c.height;t.getContext("2d").drawImage(c,0,0)}
+const sn=s=>(s.name||"card").replace(/[^\w\u0900-\u097F-]+/g,"_").slice(0,40);
+async function one(s,pdf){const c=await R(s,1),u=c.toDataURL("image/jpeg",.95);if(!pdf&&!0){}
+ const d=Object.assign({},S.design,s.ov),[w,h]=dim(d),P=new jspdf.jsPDF({orientation:w>h?"l":"p",unit:"mm",format:[w,h]});P.addImage(u,"JPEG",0,0,w,h);await save2(sn(s)+"-"+s.adm+".pdf",new Uint8Array(P.output("arraybuffer")));if(pdf)toast("Open the PDF and print at 100% / actual size")}
+async function gen(list){const bar=$("#gb"),m=$("#gm");$("#ga").disabled=true;failed=[];let ok=0;for(let i=0;i<list.length;i++){const s=list[i];try{if(REQ.some(k=>!s[k]))throw 0;await R(s,.35);s.gen=Date.now();ok++}catch(e){failed.push(s.id)}bar.style.width=((i+1)/list.length*100)+"%";m.textContent=`Generating ${i+1} / ${list.length} · ✅ ${ok} · ❌ ${failed.length}`;if(i%10===9)await new Promise(r=>setTimeout(r))}
+ save();m.textContent=`Done: ${ok} generated, ${failed.length} failed${failed.length?" (missing name, admission no. or class — edit them, then Retry failed)":""}.`;$("#ga").disabled=false;rCards()}
+$("#ga").onclick=()=>{const l=subm();if(!l.length){toast("Add students first");return}gen(l)};$("#rt").onclick=()=>{const l=S.students.filter(s=>failed.includes(s.id));if(!l.length){toast("No failed cards");return}gen(l)};
+$("#zp").onclick=async()=>{const l=fl();if(!l.length)return;const z=new JSZip(),m=$("#gm");for(let i=0;i<l.length;i++){const s=l[i],c=await R(s,1);z.file(`Class_${s.cls||"NA"}${s.sec?"-"+s.sec:""}/${sn(s)}-${s.adm}.jpg`,c.toDataURL("image/jpeg",.92).split(",")[1],{base64:true});m.textContent=`Packing ZIP ${i+1} / ${l.length}`;if(i%10===9)await new Promise(r=>setTimeout(r))}await save2("ID-Cards.zip",await z.generateAsync({type:"uint8array"}));m.textContent="ZIP ready ✓"};
+$("#pf").onclick=async()=>{const l=fl();if(!l.length)return;const d=S.design,[w,h]=dim(d),P=new jspdf.jsPDF({orientation:w>h?"l":"p",unit:"mm",format:[w,h]}),m=$("#gm");for(let i=0;i<l.length;i++){const c=await R(l[i],1);if(i)P.addPage([w,h],w>h?"l":"p");P.addImage(c.toDataURL("image/jpeg",.92),"JPEG",0,0,w,h);m.textContent=`Building PDF ${i+1} / ${l.length}`;if(i%10===9)await new Promise(r=>setTimeout(r))}await save2("ID-Cards.pdf",new Uint8Array(P.output("arraybuffer")));m.textContent="PDF ready ✓ — print at 100% / actual size"};
+/* edit a single card */
+function editCard(id){const s=S.students.find(x=>x.id===id);if(!s)return;show("cards");const w=JSON.parse(JSON.stringify(s)),m=$("#mc");$("#modal").style.display="flex";w.ov=w.ov||{};
+ const CO=[["c1","Header colour 1"],["c2","Header colour 2"],["bg","Background"],["txt","Text colour"]];
+ m.innerHTML=`<h2>Edit ID card — ${esc(s.name)}</h2><div class="sub">Changes affect only this card unless you tap “Apply design to all cards”.</div><canvas id="pvx" style="width:100%;max-width:520px;display:block;margin:0 auto 12px;border-radius:12px"></canvas>
+ <div class="grid">${F.map(f=>inp(f,w)).join("")}</div><div class="row"><input type="file" id="ep" accept="image/*" class="hide"><button class="btn g" id="epb">📷 Change photo</button></div>
+ <b>This card's design</b><div class="grid">${CO.map(([k,l])=>`<div><label>${l}</label><input type="color" data-o="${k}" value="${w.ov[k]||S.design[k]}"></div>`).join("")}<div><label>Replace template</label><select id="et"><option value="">— keep —</option>${TPL.map((t,i)=>`<option value="${i}">${t[0]}</option>`).concat(S.templates.map((t,i)=>`<option value="u${i}">${esc(t.n)}</option>`)).join("")}</select></div></div>
+ <div class="row"><button class="btn" id="es">Save changes</button><button class="btn g" id="er">Reset this card's design</button><button class="btn g" id="ea">Apply design to ALL cards</button><button class="btn g" onclick="cm()">Close</button></div><div class="sub">Version history: ${(s.hist||[]).length} saved version(s)</div><div id="hv"></div>`;
+ const pv=async()=>{const c=await R(w,.8),t=$("#pvx");t.width=c.width;t.height=c.height;t.getContext("2d").drawImage(c,0,0)};pv();
+ $$("#mc [data-k]").forEach(e=>e.oninput=()=>{w[e.dataset.k]=e.value;pv()});$$("#mc [data-o]").forEach(e=>e.oninput=()=>{w.ov[e.dataset.o]=e.value;pv()});
+ $("#epb").onclick=()=>$("#ep").click();$("#ep").onchange=e=>{const f=e.target.files[0];f&&fit(URL.createObjectURL(f),u=>{w.photo=u;pv()})};
+ $("#et").onchange=e=>{const v=e.target.value;if(v==="")return;const t=v[0]==="u"?S.templates[+v.slice(1)].d:TPL[+v][1];Object.assign(w.ov,t);pv()};
+ $("#er").onclick=()=>{w.ov={};pv()};
+ $("#es").onclick=()=>{const old=JSON.parse(JSON.stringify(s));delete old.hist;const i=S.students.findIndex(x=>x.id===id);S.students[i]=Object.assign(w,{hist:[...(s.hist||[]),{t:Date.now(),v:old}].slice(-8),gen:0});save();cm();rCards();toast("Card updated")};
+ $("#ea").onclick=()=>{Object.assign(S.design,w.ov);S.students.forEach(x=>{x.ov={};x.gen=0});save();cm();rCards();toast("Design applied to all cards")};
+ const hv=$("#hv");(s.hist||[]).slice().reverse().forEach(h=>{const b=document.createElement("button");b.className="btn g";b.textContent="Restore "+new Date(h.t).toLocaleString();b.onclick=()=>{const i=S.students.findIndex(x=>x.id===id),cur0=JSON.parse(JSON.stringify(S.students[i]));S.students[i]=Object.assign(h.v,{hist:[...(s.hist||[]),{t:Date.now(),v:cur0}].slice(-8)});save();cm();rCards();toast("Version restored")};hv.appendChild(b)})}
+/* ---------- verify ---------- */
+$("#vb").onclick=()=>{const q=$("#vi").value.trim().toLowerCase(),s=subm().find(x=>String(x.adm).toLowerCase()===q||x.id.toLowerCase()===q.replace("nxid:",""));const o=$("#vr");o.innerHTML=s?`<div class="card"><b>✅ Valid student</b><div>${esc(s.name)}</div><div>Class ${esc(s.cls)}${esc(s.sec||"")} · ${esc(s.school||S.design.school)}</div><div>Session ${esc(s.session||"—")}</div></div>`:"<p>❌ No student found.</p>"};
+(async()=>{rDash();if(!window.claude)return;try{dl=await claude.use("downloads")}catch(e){}})();
+</script></body></html>
