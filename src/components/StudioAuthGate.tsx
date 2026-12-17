@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
-import { OWNER_EMAIL, OWNER_NAME, SUPPORT_PHONE } from '../defaults';
+import { isAuthorizedOwnerEmail, OWNER_EMAIL, OWNER_NAME, SUPPORT_PHONE } from '../defaults';
 import { AuthUser, PlatformPublicStatus } from '../types';
 import { parseApiJson } from '../utils/apiClient';
 import { SupportModal } from './SupportModal';
@@ -78,9 +78,20 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const body = await parseApiJson<{ token?: string; user?: AuthUser; error?: string }>(res);
+      const body = await parseApiJson<{
+        token?: string;
+        user?: AuthUser;
+        error?: string;
+        message?: string;
+      }>(res);
       if (!res.ok || !body.token || !body.user) {
-        throw new Error(body.error || 'Authentication failed.');
+        throw new Error(
+          body.error ||
+            body.message ||
+            (res.status >= 500
+              ? `Server error (${res.status}) during authentication. Check backend server logs or database configuration.`
+              : `Authentication failed (HTTP ${res.status}). Please verify your credentials and try again.`)
+        );
       }
       onAuthenticated(body.token, body.user);
     } catch (err) {
@@ -148,16 +159,23 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
           </div>
 
           {isAdminMode && (
-            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-slate-900 text-white text-xs flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[10px] uppercase tracking-wider text-slate-300 font-semibold">
-                  Verified Site Owner Only
+            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-slate-900 text-white text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-300 font-semibold">
+                    Verified Site Owner Only
+                  </div>
+                  <div className="font-medium truncate">
+                    {OWNER_NAME} · {OWNER_EMAIL}
+                  </div>
                 </div>
-                <div className="font-medium truncate">
-                  {OWNER_NAME} · {OWNER_EMAIL}
-                </div>
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
               </div>
-              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              {mode === 'admin_login' && status.hasEnvSuperAdmin && (
+                <div className="text-[11px] text-slate-300 pt-1 border-t border-slate-700/80">
+                  Use your configured <span className="font-mono text-white">SUPER_ADMIN_PASSCODE</span> server secret (or your claimed owner password).
+                </div>
+              )}
             </div>
           )}
 
@@ -199,7 +217,16 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
           {error && (
             <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 space-y-1.5">
               <div>{error}</div>
-              {mode === 'login' && status.allowPublicSignup && (
+              {!isAdminMode && isAuthorizedOwnerEmail(email) && (
+                <button
+                  type="button"
+                  onClick={() => switchMode(status.hasSuperAdmin ? 'admin_login' : 'admin_claim')}
+                  className="font-semibold text-blue-700 hover:underline block"
+                >
+                  Open Owner Admin Console &rarr;
+                </button>
+              )}
+              {mode === 'login' && !isAuthorizedOwnerEmail(email) && status.allowPublicSignup && (
                 <button
                   type="button"
                   onClick={() => switchMode('signup')}
@@ -296,7 +323,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
               <input
                 type="password"
                 required
-                minLength={mode === 'signup' || mode === 'admin_claim' ? 8 : 4}
+                minLength={mode === 'signup' || mode === 'admin_claim' ? 8 : 1}
                 maxLength={72}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

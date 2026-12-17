@@ -387,9 +387,11 @@ export function hasUserAccounts(): boolean {
 
 export function getPublicPlatformStatus(): PlatformPublicStatus {
   const settings = getPlatformSettings();
+  const hasEnvSuperAdmin = Boolean((process.env.SUPER_ADMIN_PASSCODE || '').trim());
   return {
     allowPublicSignup: settings.allowPublicSignup,
     hasSuperAdmin: hasSuperAdminAccount(),
+    hasEnvSuperAdmin,
     hasUsers: hasUserAccounts(),
     supportPhone: settings.supportPhone,
     platformNotice: settings.platformNotice,
@@ -509,6 +511,17 @@ export function ensureEnvSuperAdmin(email: string, password: string): AuthUser {
     password,
     role: 'super_admin',
   });
+}
+
+export function promoteOwnerUserToSuperAdmin(userId: string): AuthUser | null {
+  const now = new Date().toISOString();
+  sqlite
+    .prepare(
+      "UPDATE users SET role = 'super_admin', full_name = ?, status = 'active', updated_at = ? WHERE id = ? AND LOWER(email) = ?"
+    )
+    .run(OWNER_NAME, now, userId, OWNER_EMAIL);
+  scheduleCloudSync();
+  return getUserById(userId);
 }
 
 // --- Session Store (Enables Instant Server-Side Logout Revocation) ---

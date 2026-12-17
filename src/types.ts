@@ -263,6 +263,7 @@ export interface AuthUser {
 export interface PlatformPublicStatus {
   allowPublicSignup: boolean;
   hasSuperAdmin: boolean;
+  hasEnvSuperAdmin?: boolean;
   hasUsers: boolean;
   supportPhone: string;
   platformNotice: string;

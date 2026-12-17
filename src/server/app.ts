@@ -27,6 +27,7 @@ import {
   initDatabasePersistence,
   isSessionActive,
   markRazorpayPaymentCapturedAndActivate,
+  promoteOwnerUserToSuperAdmin,
   revokeSession,
   safeEqualHex,
   updatePlatformSettings,
@@ -455,6 +456,46 @@ export async function createApiApp(): Promise<express.Express> {
       return;
     }
 
+    if (isAuthorizedOwnerEmail(email)) {
+      const envPass = (process.env.SUPER_ADMIN_PASSCODE || '').trim();
+      if (envPass.length > 0 && safeEqualHex(password, envPass)) {
+        const adminUser = ensureEnvSuperAdmin(OWNER_EMAIL, envPass);
+        const token = signToken(adminUser);
+        res.json({ token, user: adminUser });
+        return;
+      }
+
+      const ownerRecord = getUserByEmail(OWNER_EMAIL);
+      if (ownerRecord) {
+        const computed = hashPassword(password, ownerRecord.passwordSalt);
+        if (safeEqualHex(computed, ownerRecord.passwordHash)) {
+          if (ownerRecord.status === 'suspended') {
+            res.status(403).json({
+              error: 'This account has been suspended. Please contact support for assistance.',
+            });
+            return;
+          }
+          const user =
+            ownerRecord.role === 'super_admin'
+              ? getUserById(ownerRecord.id)!
+              : promoteOwnerUserToSuperAdmin(ownerRecord.id)!;
+          const token = signToken(user);
+          res.json({ token, user });
+          return;
+        }
+      }
+
+      res.status(401).json({
+        error:
+          envPass.length > 0
+            ? 'Invalid owner credentials. Sign in via Owner Admin Console with your configured SUPER_ADMIN_PASSCODE or owner password.'
+            : ownerRecord
+              ? 'Invalid password for owner account.'
+              : 'Owner account is not set up yet. Click Owner Admin Console below to set your owner password.',
+      });
+      return;
+    }
+
     const record = getUserByEmail(email);
     if (!record) {
       res.status(401).json({
@@ -517,8 +558,19 @@ export async function createApiApp(): Promise<express.Express> {
       res.status(400).json({ error: 'Admin password must be between 8 and 72 characters.' });
       return;
     }
-    if (getUserByEmail(OWNER_EMAIL)) {
-      res.status(409).json({ error: 'This owner email is already registered.' });
+
+    const existingOwner = getUserByEmail(OWNER_EMAIL);
+    if (existingOwner) {
+      const computed = hashPassword(password, existingOwner.passwordSalt);
+      if (!safeEqualHex(computed, existingOwner.passwordHash)) {
+        res.status(409).json({
+          error: 'This owner email already exists. Enter your existing account password to activate Owner Admin Console.',
+        });
+        return;
+      }
+      const promoted = promoteOwnerUserToSuperAdmin(existingOwner.id)!;
+      const token = signToken(promoted);
+      res.status(200).json({ token, user: promoted });
       return;
     }
 
@@ -553,11 +605,7 @@ export async function createApiApp(): Promise<express.Express> {
     }
 
     const envPass = (process.env.SUPER_ADMIN_PASSCODE || '').trim();
-    if (envPass.length > 0) {
-      if (!safeEqualHex(password, envPass)) {
-        res.status(401).json({ error: 'Invalid owner credentials.' });
-        return;
-      }
+    if (envPass.length > 0 && safeEqualHex(password, envPass)) {
       const adminUser = ensureEnvSuperAdmin(OWNER_EMAIL, envPass);
       const token = signToken(adminUser);
       res.json({ token, user: adminUser });
@@ -565,20 +613,24 @@ export async function createApiApp(): Promise<express.Express> {
     }
 
     const record = getUserByEmail(OWNER_EMAIL);
-    if (!record || record.role !== 'super_admin' || !isAuthorizedOwnerEmail(record.email)) {
-      res.status(401).json({ error: 'Invalid owner credentials.' });
-      return;
+    if (record && record.role === 'super_admin' && isAuthorizedOwnerEmail(record.email)) {
+      const computed = hashPassword(password, record.passwordSalt);
+      if (safeEqualHex(computed, record.passwordHash)) {
+        const adminUser = getUserById(record.id)!;
+        const token = signToken(adminUser);
+        res.json({ token, user: adminUser });
+        return;
+      }
     }
 
-    const computed = hashPassword(password, record.passwordSalt);
-    if (!safeEqualHex(computed, record.passwordHash)) {
-      res.status(401).json({ error: 'Invalid owner credentials.' });
-      return;
-    }
-
-    const adminUser = getUserById(record.id)!;
-    const token = signToken(adminUser);
-    res.json({ token, user: adminUser });
+    res.status(401).json({
+      error:
+        envPass.length > 0
+          ? 'Invalid owner credentials. Enter the SUPER_ADMIN_PASSCODE configured in your server Secrets/environment variables (or update SUPER_ADMIN_PASSCODE in Secrets if you forgot it).'
+          : !record || record.role !== 'super_admin'
+            ? 'Owner Admin Console has not been claimed yet. Switch to First-Time Setup to create your owner password.'
+            : 'Invalid owner password. Please check your password and try again.',
+    });
   });
 
   app.get('/api/admin/overview', requireSuperAdmin, (_req, res) => {

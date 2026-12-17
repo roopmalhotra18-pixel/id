@@ -40,12 +40,18 @@ export default function App() {
 
   const loadPlatformStatus = useCallback(() => {
     fetch('/api/auth/status')
-      .then((r) => parseApiJson<PlatformPublicStatus>(r))
-      .then((data: PlatformPublicStatus) => setPlatformStatus(data))
+      .then(async (r) => {
+        const data = await parseApiJson<PlatformPublicStatus & { error?: string }>(r);
+        if (!r.ok || typeof data?.allowPublicSignup !== 'boolean') {
+          throw new Error(data?.error || 'Failed to load platform status');
+        }
+        setPlatformStatus(data);
+      })
       .catch(() =>
         setPlatformStatus({
           allowPublicSignup: true,
           hasSuperAdmin: false,
+          hasEnvSuperAdmin: false,
           hasUsers: true,
           supportPhone: SUPPORT_PHONE,
           platformNotice: '',
