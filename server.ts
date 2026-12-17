@@ -3,7 +3,11 @@ import crypto from 'crypto';
 import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { createDefaultTemplate, SUBSCRIPTION_PLANS } from './src/defaults';
+import {
+  createDefaultTemplate,
+  getSubscriptionAccessState,
+  SUBSCRIPTION_PLANS,
+} from './src/defaults';
 import {
   adminDb,
   createSessionRecord,
@@ -12,6 +16,7 @@ import {
   ensureEnvSuperAdmin,
   findBatchOwnerByShareToken,
   forTenant,
+  getPaymentTransactionByOrderIdGlobal,
   getPlatformSettings,
   getPublicPlatformStatus,
   getUserByEmail,
@@ -20,6 +25,7 @@ import {
   hasSuperAdminAccount,
   initDatabasePersistence,
   isSessionActive,
+  markRazorpayPaymentCapturedAndActivate,
   revokeSession,
   safeEqualHex,
   updatePlatformSettings,
@@ -106,6 +112,34 @@ function requireUserAuth(req: AuthenticatedRequest, res: Response, next: NextFun
   }
   req.auth = verified;
   next();
+}
+
+function requireActiveSubscription(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  const user = req.auth?.user;
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required. Please sign in.' });
+    return;
+  }
+  const access = getSubscriptionAccessState(user);
+  if (access.isExpired) {
+    res.status(403).json({
+      error:
+        '1-Day Trial Expired — Subscribe to Continue ($13/mo or $116/yr). Full Backup (.json) and CSV exports remain available.',
+      code: 'TRIAL_EXPIRED',
+    });
+    return;
+  }
+  next();
+}
+
+function isBatchOwnerSubscriptionActive(userId: string): boolean {
+  const ownerUser = getUserById(userId);
+  if (!ownerUser || ownerUser.status !== 'active') return false;
+  return !getSubscriptionAccessState(ownerUser).isExpired;
 }
 
 function requireSuperAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -217,10 +251,124 @@ function sanitizeTemplateAssets(template: CardTemplateConfig): CardTemplateConfi
   return safe;
 }
 
+const RAZORPAY_PLAN_PRICING_CENTS: Record<'monthly' | 'yearly', number> = {
+  monthly: 1300,
+  yearly: 11600,
+};
+
+function getRazorpayConfig() {
+  const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+  const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+  return {
+    keyId,
+    keySecret,
+    webhookSecret,
+    checkoutConfigured: Boolean(keyId && keySecret),
+  };
+}
+
 async function startServer() {
   await initDatabasePersistence();
   const app = express();
   app.set('trust proxy', 1);
+
+  // Razorpay Webhook MUST be mounted BEFORE express.json() so HMAC SHA-256 validates exact raw bytes
+  app.post(
+    '/api/payments/razorpay/webhook',
+    express.raw({ type: 'application/json', limit: '2mb' }),
+    (req, res) => {
+      const { webhookSecret } = getRazorpayConfig();
+      if (!webhookSecret) {
+        res.status(503).json({ error: 'Razorpay webhook secret is not configured.' });
+        return;
+      }
+
+      const sigHeader = req.headers['x-razorpay-signature'];
+      const signature = typeof sigHeader === 'string' ? sigHeader.trim().toLowerCase() : '';
+      if (!signature || !Buffer.isBuffer(req.body)) {
+        res.status(400).json({ error: 'Missing webhook signature or raw payload.' });
+        return;
+      }
+
+      const expectedSig = crypto
+        .createHmac('sha256', webhookSecret)
+        .update(req.body)
+        .digest('hex');
+      if (!safeEqualHex(signature, expectedSig)) {
+        res.status(400).json({ error: 'Invalid webhook signature.' });
+        return;
+      }
+
+      let payload: Record<string, unknown>;
+      try {
+        payload = JSON.parse(req.body.toString('utf8')) as Record<string, unknown>;
+      } catch {
+        res.status(400).json({ error: 'Malformed JSON payload.' });
+        return;
+      }
+
+      const event = typeof payload.event === 'string' ? payload.event : '';
+      if (event !== 'payment.captured') {
+        res.json({ ok: true, ignored: true, event });
+        return;
+      }
+
+      const paymentEntity = (
+        payload.payload as { payment?: { entity?: Record<string, unknown> } } | undefined
+      )?.payment?.entity;
+
+      const orderId =
+        paymentEntity && typeof paymentEntity.order_id === 'string'
+          ? paymentEntity.order_id.trim()
+          : '';
+      const paymentId =
+        paymentEntity && typeof paymentEntity.id === 'string' ? paymentEntity.id.trim() : '';
+      const amount = Number(paymentEntity?.amount);
+      const currency =
+        paymentEntity && typeof paymentEntity.currency === 'string'
+          ? paymentEntity.currency.trim().toUpperCase()
+          : '';
+
+      if (!orderId || !paymentId || !Number.isFinite(amount) || currency !== 'USD') {
+        res.status(400).json({ error: 'Invalid payment.captured entity fields.' });
+        return;
+      }
+
+      const existingOrder = getPaymentTransactionByOrderIdGlobal(orderId);
+      if (!existingOrder) {
+        res.json({ ok: true, ignored: true, reason: 'order_not_found' });
+        return;
+      }
+
+      const expectedAmount = RAZORPAY_PLAN_PRICING_CENTS[existingOrder.planId];
+      if (amount !== expectedAmount) {
+        res.status(400).json({ error: 'Captured payment amount does not match plan price.' });
+        return;
+      }
+
+      const result = markRazorpayPaymentCapturedAndActivate({
+        orderId,
+        paymentId,
+        signature,
+        verifiedVia: 'webhook',
+        expectedAmountCents: expectedAmount,
+        expectedCurrency: 'USD',
+      });
+
+      if (result.status === 'amount_mismatch') {
+        res.status(400).json({ error: 'Captured payment amount or currency mismatch.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        status: result.status,
+        alreadyProcessed: result.status === 'already_captured',
+      });
+    }
+  );
+
   app.use(express.json({ limit: '16mb' }));
 
   // =========================================================================
@@ -549,78 +697,94 @@ async function startServer() {
     res.json({ customer: item });
   });
 
-  app.post('/api/customers', requireUserAuth, (req: AuthenticatedRequest, res) => {
-    const fullName = cleanStr(req.body?.fullName, 100);
-    if (fullName.length < 2) {
-      res.status(400).json({ error: 'Customer name must be at least 2 characters.' });
-      return;
-    }
-    const tenant = forTenant(req.auth!.user.id);
-    const plan = SUBSCRIPTION_PLANS[req.auth!.user.planId] || SUBSCRIPTION_PLANS.free;
-    const existingCustomers = tenant.listCustomers();
-    if (plan.maxCustomers !== null && existingCustomers.length >= plan.maxCustomers) {
-      res.status(403).json({
-        error: `Your ${plan.name} supports up to ${plan.maxCustomers} customer records. Upgrade to Monthly or Yearly in Plans for unlimited customers.`,
+  app.post(
+    '/api/customers',
+    requireUserAuth,
+    requireActiveSubscription,
+    (req: AuthenticatedRequest, res) => {
+      const fullName = cleanStr(req.body?.fullName, 100);
+      if (fullName.length < 2) {
+        res.status(400).json({ error: 'Customer name must be at least 2 characters.' });
+        return;
+      }
+      const tenant = forTenant(req.auth!.user.id);
+      const plan = SUBSCRIPTION_PLANS[req.auth!.user.planId] || SUBSCRIPTION_PLANS.free;
+      const existingCustomers = tenant.listCustomers();
+      if (plan.maxCustomers !== null && existingCustomers.length >= plan.maxCustomers) {
+        res.status(403).json({
+          error: `Your ${plan.name} supports up to ${plan.maxCustomers} customer records. Upgrade to Monthly ($13/mo) or Yearly ($116/yr) in Plans for unlimited customers.`,
+        });
+        return;
+      }
+      const customer = tenant.createCustomer({
+        fullName,
+        email: cleanStr(req.body?.email, 120),
+        phone: cleanStr(req.body?.phone, 36),
+        company: cleanStr(req.body?.company, 100),
+        address: cleanStr(req.body?.address, 200),
+        notes: cleanStr(req.body?.notes, 500),
+        status: req.body?.status === 'inactive' ? 'inactive' : 'active',
       });
-      return;
+      res.status(201).json({ customer });
     }
-    const customer = tenant.createCustomer({
-      fullName,
-      email: cleanStr(req.body?.email, 120),
-      phone: cleanStr(req.body?.phone, 36),
-      company: cleanStr(req.body?.company, 100),
-      address: cleanStr(req.body?.address, 200),
-      notes: cleanStr(req.body?.notes, 500),
-      status: req.body?.status === 'inactive' ? 'inactive' : 'active',
-    });
-    res.status(201).json({ customer });
-  });
+  );
 
-  app.patch('/api/customers/:id', requireUserAuth, (req: AuthenticatedRequest, res) => {
-    if (!isValidId(req.params.id)) {
-      res.status(400).json({ error: 'Invalid customer ID.' });
-      return;
+  app.patch(
+    '/api/customers/:id',
+    requireUserAuth,
+    requireActiveSubscription,
+    (req: AuthenticatedRequest, res) => {
+      if (!isValidId(req.params.id)) {
+        res.status(400).json({ error: 'Invalid customer ID.' });
+        return;
+      }
+      const fullName = cleanStr(req.body?.fullName, 100);
+      if (fullName.length < 2) {
+        res.status(400).json({ error: 'Customer name must be at least 2 characters.' });
+        return;
+      }
+      const tenant = forTenant(req.auth!.user.id);
+      const customer = tenant.updateCustomer(req.params.id, {
+        fullName,
+        email: cleanStr(req.body?.email, 120),
+        phone: cleanStr(req.body?.phone, 36),
+        company: cleanStr(req.body?.company, 100),
+        address: cleanStr(req.body?.address, 200),
+        notes: cleanStr(req.body?.notes, 500),
+        status: req.body?.status === 'inactive' ? 'inactive' : 'active',
+      });
+      if (!customer) {
+        res.status(404).json({ error: 'Customer not found.' });
+        return;
+      }
+      res.json({ customer });
     }
-    const fullName = cleanStr(req.body?.fullName, 100);
-    if (fullName.length < 2) {
-      res.status(400).json({ error: 'Customer name must be at least 2 characters.' });
-      return;
-    }
-    const tenant = forTenant(req.auth!.user.id);
-    const customer = tenant.updateCustomer(req.params.id, {
-      fullName,
-      email: cleanStr(req.body?.email, 120),
-      phone: cleanStr(req.body?.phone, 36),
-      company: cleanStr(req.body?.company, 100),
-      address: cleanStr(req.body?.address, 200),
-      notes: cleanStr(req.body?.notes, 500),
-      status: req.body?.status === 'inactive' ? 'inactive' : 'active',
-    });
-    if (!customer) {
-      res.status(404).json({ error: 'Customer not found.' });
-      return;
-    }
-    res.json({ customer });
-  });
+  );
 
-  app.delete('/api/customers/:id', requireUserAuth, (req: AuthenticatedRequest, res) => {
-    if (!isValidId(req.params.id)) {
-      res.status(400).json({ error: 'Invalid customer ID.' });
-      return;
+  app.delete(
+    '/api/customers/:id',
+    requireUserAuth,
+    requireActiveSubscription,
+    (req: AuthenticatedRequest, res) => {
+      if (!isValidId(req.params.id)) {
+        res.status(400).json({ error: 'Invalid customer ID.' });
+        return;
+      }
+      const tenant = forTenant(req.auth!.user.id);
+      const ok = tenant.deleteCustomer(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'Customer not found.' });
+        return;
+      }
+      res.json({ ok: true });
     }
-    const tenant = forTenant(req.auth!.user.id);
-    const ok = tenant.deleteCustomer(req.params.id);
-    if (!ok) {
-      res.status(404).json({ error: 'Customer not found.' });
-      return;
-    }
-    res.json({ ok: true });
-  });
+  );
 
   // --- B. SUBSCRIPTION PLANS & BILLING (Per-User) ---
   app.get('/api/studio/subscription', requireUserAuth, (req: AuthenticatedRequest, res) => {
     const freshUser = getUserById(req.auth!.user.id) || req.auth!.user;
     const tenant = forTenant(freshUser.id);
+    const { checkoutConfigured } = getRazorpayConfig();
     res.json({
       user: freshUser,
       plans: Object.values(SUBSCRIPTION_PLANS),
@@ -629,14 +793,174 @@ async function startServer() {
         customersCount: tenant.listCustomers().length,
       },
       requests: tenant.listSubscriptionRequests(),
+      transactions: tenant.listPaymentTransactions(),
+      razorpayConfigured: checkoutConfigured,
+    });
+  });
+
+  app.post(
+    '/api/payments/razorpay/create-order',
+    requireUserAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { keyId, keySecret, checkoutConfigured } = getRazorpayConfig();
+      if (!checkoutConfigured) {
+        res.status(503).json({
+          error:
+            'Razorpay online checkout is not configured on the server yet. Use the manual payment reference option or call 6264514281.',
+          code: 'RAZORPAY_NOT_CONFIGURED',
+        });
+        return;
+      }
+
+      const rawPlan = cleanStr(req.body?.planId, 20);
+      if (rawPlan !== 'monthly' && rawPlan !== 'yearly') {
+        res.status(400).json({ error: 'Valid planId ("monthly" or "yearly") is required.' });
+        return;
+      }
+      const planId: 'monthly' | 'yearly' = rawPlan;
+      const amount = RAZORPAY_PLAN_PRICING_CENTS[planId];
+      const currency = 'USD' as const;
+      const receipt = `cc_${planId}_${crypto.randomBytes(6).toString('hex')}`;
+      const authHeader = Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64');
+
+      try {
+        const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${authHeader}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            amount,
+            currency,
+            receipt,
+            notes: {
+              userId: req.auth!.user.id,
+              planId,
+              email: req.auth!.user.email,
+            },
+          }),
+        });
+
+        const rzpBody = (await rzpRes.json().catch(() => ({}))) as {
+          id?: string;
+          amount?: number;
+          currency?: string;
+          error?: { description?: string };
+        };
+
+        if (!rzpRes.ok || !rzpBody.id) {
+          res.status(502).json({
+            error:
+              rzpBody?.error?.description ||
+              'Unable to create Razorpay checkout order. Please try again or call 6264514281.',
+          });
+          return;
+        }
+
+        const tenant = forTenant(req.auth!.user.id);
+        tenant.createRazorpayOrderRecord({
+          planId,
+          razorpayOrderId: rzpBody.id,
+          amountCents: amount,
+          currency,
+        });
+
+        res.json({
+          keyId,
+          orderId: rzpBody.id,
+          amount,
+          currency,
+          plan: planId,
+        });
+      } catch {
+        res.status(502).json({
+          error: 'Network error reaching Razorpay. Please try again or use manual upgrade.',
+        });
+      }
+    }
+  );
+
+  app.post('/api/payments/razorpay/verify', requireUserAuth, (req: AuthenticatedRequest, res) => {
+    const { keySecret } = getRazorpayConfig();
+    if (!keySecret) {
+      res.status(503).json({
+        error: 'Razorpay verification is not configured on the server.',
+        code: 'RAZORPAY_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    const orderId = cleanStr(req.body?.razorpay_order_id, 80);
+    const paymentId = cleanStr(req.body?.razorpay_payment_id, 80);
+    const signature = cleanStr(req.body?.razorpay_signature, 200).toLowerCase();
+
+    if (!orderId || !paymentId || !signature) {
+      res.status(400).json({ error: 'Missing Razorpay payment verification fields.' });
+      return;
+    }
+
+    const tenant = forTenant(req.auth!.user.id);
+    const orderRecord = tenant.getPaymentTransactionByOrderId(orderId);
+    if (!orderRecord) {
+      res.status(404).json({ error: 'Order not found for your account.' });
+      return;
+    }
+
+    const expectedSignature = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${orderId}|${paymentId}`)
+      .digest('hex');
+
+    if (!safeEqualHex(signature, expectedSignature)) {
+      res.status(400).json({ error: 'Invalid payment signature. Plan activation rejected.' });
+      return;
+    }
+
+    const result = markRazorpayPaymentCapturedAndActivate({
+      orderId,
+      userId: req.auth!.user.id,
+      paymentId,
+      signature,
+      verifiedVia: 'checkout',
+      expectedAmountCents: RAZORPAY_PLAN_PRICING_CENTS[orderRecord.planId],
+      expectedCurrency: 'USD',
+    });
+
+    if (result.status === 'not_found') {
+      res.status(404).json({ error: 'Order not found for your account.' });
+      return;
+    }
+    if (result.status === 'amount_mismatch') {
+      res.status(400).json({ error: 'Order amount verification failed.' });
+      return;
+    }
+
+    const planName = SUBSCRIPTION_PLANS[orderRecord.planId]?.name || orderRecord.planId;
+    res.json({
+      ok: true,
+      alreadyProcessed: result.status === 'already_captured',
+      user: result.user,
+      transaction: result.transaction,
+      message: `${planName} activated! Your workspace is now unlocked.`,
     });
   });
 
   app.post('/api/studio/subscription/select', requireUserAuth, (req: AuthenticatedRequest, res) => {
     const requestedPlan = cleanStr(req.body?.planId, 20) as SubscriptionPlanId;
-    const mode = req.body?.mode === 'trial' ? 'trial' : req.body?.mode === 'downgrade' ? 'downgrade' : 'request';
+    const rawMode = cleanStr(req.body?.mode, 20);
+    if (rawMode === 'trial') {
+      res.status(400).json({
+        error:
+          'Every new account includes one 1-day (24-hour) free trial at registration. Subscribe to Monthly ($13/mo) or Yearly ($116/yr) to continue.',
+      });
+      return;
+    }
+    const mode = rawMode === 'downgrade' ? 'downgrade' : 'request';
     if (requestedPlan !== 'free' && requestedPlan !== 'monthly' && requestedPlan !== 'yearly') {
-      res.status(400).json({ error: 'Select a valid plan: Starter, Monthly, or Yearly.' });
+      res.status(400).json({
+        error: 'Select a valid plan: 1-Day Trial, Monthly ($13/mo), or Yearly ($116/yr).',
+      });
       return;
     }
 
@@ -646,16 +970,7 @@ async function startServer() {
       const updatedUser = tenant.activatePlanDirectly('free');
       res.json({
         user: updatedUser,
-        message: 'Switched account to the Starter Free plan.',
-      });
-      return;
-    }
-
-    if (mode === 'trial') {
-      const updatedUser = tenant.activatePlanDirectly(requestedPlan, 14);
-      res.json({
-        user: updatedUser,
-        message: `14-day ${SUBSCRIPTION_PLANS[requestedPlan].name} trial activated immediately.`,
+        message: 'Switched account back to the default trial tier.',
       });
       return;
     }
@@ -664,7 +979,7 @@ async function startServer() {
     const notes = cleanStr(req.body?.notes, 300);
     if (paymentReference.length < 3) {
       res.status(400).json({
-        error: 'Please enter a UPI / Transaction reference or choose Start 14-Day Trial.',
+        error: 'Please enter a valid payment / transaction reference number to submit your upgrade.',
       });
       return;
     }
@@ -672,7 +987,7 @@ async function startServer() {
     const planInfo = SUBSCRIPTION_PLANS[requestedPlan];
     const requestRecord = tenant.createSubscriptionRequest({
       requestedPlan,
-      amountInr: planInfo.priceInr,
+      amountUsd: planInfo.priceUsd,
       paymentReference,
       notes,
     });
@@ -680,7 +995,7 @@ async function startServer() {
     res.status(201).json({
       user: updatedUser,
       request: requestRecord,
-      message: `${planInfo.name} upgrade request submitted. Admin approval or helpline verification activates your full term.`,
+      message: `${planInfo.name} ($${planInfo.priceUsd}) upgrade request submitted. Admin approval or helpline verification activates your subscription.`,
     });
   });
 
@@ -704,39 +1019,48 @@ async function startServer() {
     res.json({ batch });
   });
 
-  app.post('/api/studio/batches', requireUserAuth, (req: AuthenticatedRequest, res) => {
-    const schoolName = cleanStr(req.body?.schoolName, 100);
-    const batchName = cleanStr(req.body?.batchName, 100) || 'Annual ID Batch';
-    const academicYear = cleanStr(req.body?.academicYear, 30) || '2026–2027';
-    const teacherInstructions =
-      cleanStr(req.body?.teacherInstructions, 400) ||
-      'Please enter accurate student details and upload or capture a clear front-facing portrait photo.';
+  app.post(
+    '/api/studio/batches',
+    requireUserAuth,
+    requireActiveSubscription,
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = cleanStr(req.body?.schoolName, 100);
+      const batchName = cleanStr(req.body?.batchName, 100) || 'Annual ID Batch';
+      const academicYear = cleanStr(req.body?.academicYear, 30) || '2026–2027';
+      const teacherInstructions =
+        cleanStr(req.body?.teacherInstructions, 400) ||
+        'Please enter accurate student details and upload or capture a clear front-facing portrait photo.';
 
-    if (schoolName.length < 2) {
-      res.status(400).json({ error: 'School or institution name is required.' });
-      return;
-    }
+      if (schoolName.length < 2) {
+        res.status(400).json({ error: 'School or institution name is required.' });
+        return;
+      }
 
-    const tenant = forTenant(req.auth!.user.id);
-    const plan = SUBSCRIPTION_PLANS[req.auth!.user.planId] || SUBSCRIPTION_PLANS.free;
-    const existingBatches = tenant.listBatches();
-    if (plan.maxBatches !== null && existingBatches.length >= plan.maxBatches) {
-      res.status(403).json({
-        error: `Your ${plan.name} supports up to ${plan.maxBatches} school batches. Upgrade to Monthly or Yearly in Plans to create more.`,
+      const tenant = forTenant(req.auth!.user.id);
+      const plan = SUBSCRIPTION_PLANS[req.auth!.user.planId] || SUBSCRIPTION_PLANS.free;
+      const existingBatches = tenant.listBatches();
+      if (plan.maxBatches !== null && existingBatches.length >= plan.maxBatches) {
+        res.status(403).json({
+          error: `Your ${plan.name} supports up to ${plan.maxBatches} school batches. Upgrade to Monthly ($13/mo) or Yearly ($116/yr) in Plans to create more.`,
+        });
+        return;
+      }
+
+      const batch = tenant.createBatch({
+        schoolName,
+        batchName,
+        academicYear,
+        teacherInstructions,
       });
-      return;
+      res.status(201).json({ batch });
     }
+  );
 
-    const batch = tenant.createBatch({
-      schoolName,
-      batchName,
-      academicYear,
-      teacherInstructions,
-    });
-    res.status(201).json({ batch });
-  });
-
-  app.patch('/api/studio/batches/:batchId', requireUserAuth, (req: AuthenticatedRequest, res) => {
+  app.patch(
+    '/api/studio/batches/:batchId',
+    requireUserAuth,
+    requireActiveSubscription,
+    (req: AuthenticatedRequest, res) => {
     const { batchId } = req.params;
     if (!isValidId(batchId)) {
       res.status(400).json({ error: 'Invalid batch ID.' });
@@ -807,23 +1131,29 @@ async function startServer() {
     res.json({ batch: updated });
   });
 
-  app.delete('/api/studio/batches/:batchId', requireUserAuth, (req: AuthenticatedRequest, res) => {
-    const { batchId } = req.params;
-    if (!isValidId(batchId)) {
-      res.status(400).json({ error: 'Invalid batch ID.' });
-      return;
+  app.delete(
+    '/api/studio/batches/:batchId',
+    requireUserAuth,
+    requireActiveSubscription,
+    (req: AuthenticatedRequest, res) => {
+      const { batchId } = req.params;
+      if (!isValidId(batchId)) {
+        res.status(400).json({ error: 'Invalid batch ID.' });
+        return;
+      }
+      const tenant = forTenant(req.auth!.user.id);
+      if (!tenant.deleteBatch(batchId)) {
+        res.status(404).json({ error: 'Batch not found.' });
+        return;
+      }
+      res.json({ ok: true });
     }
-    const tenant = forTenant(req.auth!.user.id);
-    if (!tenant.deleteBatch(batchId)) {
-      res.status(404).json({ error: 'Batch not found.' });
-      return;
-    }
-    res.json({ ok: true });
-  });
+  );
 
   app.post(
     '/api/studio/batches/:batchId/students',
     requireUserAuth,
+    requireActiveSubscription,
     (req: AuthenticatedRequest, res) => {
       const { batchId } = req.params;
       if (!isValidId(batchId)) {
@@ -848,6 +1178,7 @@ async function startServer() {
   app.post(
     '/api/studio/batches/:batchId/students/bulk',
     requireUserAuth,
+    requireActiveSubscription,
     (req: AuthenticatedRequest, res) => {
       const { batchId } = req.params;
       if (!isValidId(batchId)) {
@@ -905,6 +1236,7 @@ async function startServer() {
   app.post(
     '/api/studio/batches/:batchId/photos',
     requireUserAuth,
+    requireActiveSubscription,
     (req: AuthenticatedRequest, res) => {
       const { batchId } = req.params;
       if (!isValidId(batchId)) {
@@ -959,6 +1291,7 @@ async function startServer() {
   app.patch(
     '/api/studio/batches/:batchId/students/:studentId',
     requireUserAuth,
+    requireActiveSubscription,
     (req: AuthenticatedRequest, res) => {
       const { batchId, studentId } = req.params;
       if (!isValidId(batchId) || !isValidId(studentId)) {
@@ -983,6 +1316,7 @@ async function startServer() {
   app.delete(
     '/api/studio/batches/:batchId/students/:studentId',
     requireUserAuth,
+    requireActiveSubscription,
     (req: AuthenticatedRequest, res) => {
       const { batchId, studentId } = req.params;
       if (!isValidId(batchId) || !isValidId(studentId)) {
@@ -1006,7 +1340,11 @@ async function startServer() {
     res.json({ backup: payload, lastBackupAt });
   });
 
-  app.post('/api/studio/backup/restore', requireUserAuth, (req: AuthenticatedRequest, res) => {
+  app.post(
+    '/api/studio/backup/restore',
+    requireUserAuth,
+    requireActiveSubscription,
+    (req: AuthenticatedRequest, res) => {
     const mode = req.body?.mode === 'replace' ? 'replace' : req.body?.mode === 'merge' ? 'merge' : null;
     if (!mode) {
       res.status(400).json({ error: 'Specify restore mode ("merge" or "replace").' });
@@ -1171,6 +1509,14 @@ async function startServer() {
       res.status(404).json({ error: 'School intake form not found.' });
       return;
     }
+    if (!isBatchOwnerSubscriptionActive(owner.userId)) {
+      res.status(403).json({
+        error:
+          'This Teacher Intake link is inactive because the studio 1-day trial or subscription has expired. Support helpline: 6264514281.',
+        code: 'TRIAL_EXPIRED',
+      });
+      return;
+    }
     const batch = forTenant(owner.userId).getBatch(owner.batchId);
     if (!batch) {
       res.status(404).json({ error: 'School intake form not found.' });
@@ -1196,6 +1542,14 @@ async function startServer() {
     const owner = findBatchOwnerByShareToken(shareToken);
     if (!owner) {
       res.status(404).json({ error: 'School intake form not found.' });
+      return;
+    }
+    if (!isBatchOwnerSubscriptionActive(owner.userId)) {
+      res.status(403).json({
+        error:
+          'This Teacher Intake link is inactive because the studio 1-day trial or subscription has expired. Support helpline: 6264514281.',
+        code: 'TRIAL_EXPIRED',
+      });
       return;
     }
     const tenant = forTenant(owner.userId);
@@ -1232,6 +1586,14 @@ async function startServer() {
       res.status(404).json({ error: 'School intake form not found.' });
       return;
     }
+    if (!isBatchOwnerSubscriptionActive(owner.userId)) {
+      res.status(403).json({
+        error:
+          'This Teacher Intake link is inactive because the studio 1-day trial or subscription has expired. Support helpline: 6264514281.',
+        code: 'TRIAL_EXPIRED',
+      });
+      return;
+    }
     const tenant = forTenant(owner.userId);
     const batch = tenant.getBatch(owner.batchId);
     if (!batch) {
@@ -1264,6 +1626,14 @@ async function startServer() {
     const owner = findBatchOwnerByShareToken(shareToken);
     if (!owner) {
       res.status(404).json({ error: 'School intake form not found.' });
+      return;
+    }
+    if (!isBatchOwnerSubscriptionActive(owner.userId)) {
+      res.status(403).json({
+        error:
+          'This Teacher Intake link is inactive because the studio 1-day trial or subscription has expired. Support helpline: 6264514281.',
+        code: 'TRIAL_EXPIRED',
+      });
       return;
     }
     const tenant = forTenant(owner.userId);

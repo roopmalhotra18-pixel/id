@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Clock,
+  CreditCard,
   DatabaseBackup,
   Download,
   FileDown,
+  Headphones,
   Info,
+  Lock,
   LogOut,
   Pencil,
   Plus,
@@ -19,7 +24,10 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { createDefaultTemplate } from '../defaults';
+import {
+  createDefaultTemplate,
+  getSubscriptionAccessState,
+} from '../defaults';
 import {
   AuthUser,
   CardElementId,
@@ -35,6 +43,7 @@ import {
   TextAlign,
 } from '../types';
 import { compressImageFile, renderCardToPngDataUrl } from '../utils/imageHelper';
+import { startRazorpayPlanCheckout } from '../utils/razorpayCheckout';
 import { DesignInspector, InspectorTab } from './DesignInspector';
 import { FormattingRibbon } from './FormattingRibbon';
 import { IdCardPreview } from './IdCardPreview';
@@ -108,6 +117,15 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   const [logoutPromptOpen, setLogoutPromptOpen] = useState(false);
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [trialLockoutModalOpen, setTrialLockoutModalOpen] = useState(false);
+  const [lockoutPayBusy, setLockoutPayBusy] = useState<'monthly' | 'yearly' | null>(null);
+  const [lockoutPayStatus, setLockoutPayStatus] = useState('');
+  const [lockoutPayMessage, setLockoutPayMessage] = useState<{
+    type: 'error' | 'info';
+    text: string;
+  } | null>(null);
+  const expiredAutoShownRef = useRef(false);
 
   const [shareOpen, setShareOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -285,6 +303,67 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   }, [fetchBatches, fetchSupportTickets, fetchCustomers]);
 
   useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const accessState = useMemo(
+    () => getSubscriptionAccessState(user, nowTick),
+    [user, nowTick]
+  );
+
+  useEffect(() => {
+    if (accessState.isExpired) {
+      if (!expiredAutoShownRef.current) {
+        expiredAutoShownRef.current = true;
+        setTrialLockoutModalOpen(true);
+      }
+    } else {
+      expiredAutoShownRef.current = false;
+      setTrialLockoutModalOpen(false);
+    }
+  }, [accessState.isExpired]);
+
+  const handleTrialExpiredResponse = useCallback(() => {
+    onUserUpdated({ ...user, planStatus: 'expired' });
+    setTrialLockoutModalOpen(true);
+  }, [onUserUpdated, user]);
+
+  const handleLockoutRazorpaySubscribe = async (planId: 'monthly' | 'yearly') => {
+    setLockoutPayBusy(planId);
+    setLockoutPayStatus('Preparing Order...');
+    setLockoutPayMessage(null);
+    try {
+      const result = await startRazorpayPlanCheckout({
+        planId,
+        token,
+        user,
+        onSessionExpired,
+        onStageChange: (stage) => {
+          if (stage === 'creating_order') setLockoutPayStatus('Preparing Order...');
+          else if (stage === 'awaiting_payment') setLockoutPayStatus('Checkout Open...');
+          else if (stage === 'verifying') setLockoutPayStatus('Verifying Payment...');
+        },
+      });
+
+      if (result.outcome === 'activated') {
+        onUserUpdated(result.user);
+        setTrialLockoutModalOpen(false);
+        setBackupNotice(result.message);
+      } else if (result.outcome === 'cancelled') {
+        setLockoutPayMessage({ type: 'info', text: result.message });
+      } else if (result.outcome === 'not_configured') {
+        setLockoutPayMessage({ type: 'info', text: result.message });
+      } else if (result.outcome === 'failed') {
+        setLockoutPayMessage({ type: 'error', text: result.message });
+      }
+    } finally {
+      setLockoutPayBusy(null);
+      setLockoutPayStatus('');
+    }
+  };
+
+  useEffect(() => {
     if (!hasUnbackedChanges) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -296,6 +375,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
 
   const apiMutate = useCallback(
     async <T,>(url: string, method: 'POST' | 'PATCH' | 'DELETE', payload?: unknown): Promise<T> => {
+      if (accessState.isExpired) {
+        setTrialLockoutModalOpen(true);
+        throw new Error('1-Day Trial Expired — Subscribe to Continue ($13/mo or $116/yr).');
+      }
       const res = await fetch(url, {
         method,
         headers: authHeaders,
@@ -306,12 +389,16 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         throw new Error('Session expired. Please sign in again.');
       }
       const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && data?.code === 'TRIAL_EXPIRED') {
+        handleTrialExpiredResponse();
+        throw new Error(data.error || '1-Day Trial Expired — Subscribe to Continue ($13/mo or $116/yr).');
+      }
       if (!res.ok) {
         throw new Error(data.error || 'Request failed.');
       }
       return data as T;
     },
-    [authHeaders, onSessionExpired]
+    [accessState.isExpired, authHeaders, handleTrialExpiredResponse, onSessionExpired]
   );
 
   const handleCreateCustomer = async (
@@ -415,6 +502,14 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           onSessionExpired();
           return;
         }
+        if (res.status === 403) {
+          const errBody = await res.json().catch(() => ({}));
+          if (errBody?.code === 'TRIAL_EXPIRED') {
+            handleTrialExpiredResponse();
+          }
+          setSaveState('error');
+          return;
+        }
         if (!res.ok) throw new Error('Save failed');
         setSaveState('saved');
         setHasUnbackedChanges(true);
@@ -422,7 +517,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         setSaveState('error');
       }
     },
-    [authHeaders, onSessionExpired]
+    [authHeaders, handleTrialExpiredResponse, onSessionExpired]
   );
 
   const scheduleTemplateSave = useCallback(
@@ -441,6 +536,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
 
   const updateTemplate = useCallback(
     (updater: (prev: CardTemplateConfig) => CardTemplateConfig, recordUndo = true) => {
+      if (accessState.isExpired) {
+        setTrialLockoutModalOpen(true);
+        return;
+      }
       if (!activeBatch) return;
       const prevTemplate = activeBatch.template;
       const nextTemplate = updater(prevTemplate);
@@ -452,7 +551,7 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
       );
       scheduleTemplateSave(activeBatch.id, nextTemplate);
     },
-    [activeBatch, scheduleTemplateSave]
+    [accessState.isExpired, activeBatch, scheduleTemplateSave]
   );
 
   const handleUndo = () => {
@@ -494,6 +593,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
     teacherInstructions?: string;
     formFields?: FormFieldsConfig;
   }) => {
+    if (accessState.isExpired) {
+      setTrialLockoutModalOpen(true);
+      return;
+    }
     if (!activeBatch) return;
     setBatches((prev) =>
       prev.map((b) => (b.id === activeBatch.id ? { ...b, ...patch } : b))
@@ -508,6 +611,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
 
   const handleCreateBatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (accessState.isExpired) {
+      setTrialLockoutModalOpen(true);
+      return;
+    }
     if (!newSchoolName.trim()) return;
     setBatchCreateError('');
     const res = await fetch('/api/studio/batches', {
@@ -524,6 +631,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
       return;
     }
     const body = await res.json().catch(() => ({}));
+    if (res.status === 403 && body?.code === 'TRIAL_EXPIRED') {
+      handleTrialExpiredResponse();
+      return;
+    }
     if (res.ok) {
       const created = body.batch as SchoolBatch;
       setBatches((prev) => [created, ...prev]);
@@ -541,10 +652,21 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   };
 
   const handleDeleteBatch = async (batchId: string) => {
+    if (accessState.isExpired) {
+      setTrialLockoutModalOpen(true);
+      return;
+    }
     const res = await fetch(`/api/studio/batches/${encodeURIComponent(batchId)}`, {
       method: 'DELETE',
       headers: authHeaders,
     });
+    if (res.status === 403) {
+      const errBody = await res.json().catch(() => ({}));
+      if (errBody?.code === 'TRIAL_EXPIRED') {
+        handleTrialExpiredResponse();
+        return;
+      }
+    }
     if (res.ok) {
       setBatches((prev) => {
         const next = prev.filter((b) => b.id !== batchId);
@@ -558,6 +680,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   };
 
   const handleTogglePause = async () => {
+    if (accessState.isExpired) {
+      setTrialLockoutModalOpen(true);
+      return;
+    }
     if (!activeBatch) return;
     const nextPaused = !activeBatch.formPaused;
     setBatches((prev) =>
@@ -567,12 +693,23 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   };
 
   const handleRegenerateToken = async () => {
+    if (accessState.isExpired) {
+      setTrialLockoutModalOpen(true);
+      return;
+    }
     if (!activeBatch) return;
     const res = await fetch(`/api/studio/batches/${encodeURIComponent(activeBatch.id)}`, {
       method: 'PATCH',
       headers: authHeaders,
       body: JSON.stringify({ regenerateToken: true }),
     });
+    if (res.status === 403) {
+      const errBody = await res.json().catch(() => ({}));
+      if (errBody?.code === 'TRIAL_EXPIRED') {
+        handleTrialExpiredResponse();
+        return;
+      }
+    }
     if (res.ok) {
       const body = await res.json();
       setBatches((prev) =>
@@ -584,6 +721,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
 
   const handleAddStudentDirectly = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (accessState.isExpired) {
+      setTrialLockoutModalOpen(true);
+      return;
+    }
     if (!activeBatch) return;
     const res = await fetch(
       `/api/studio/batches/${encodeURIComponent(activeBatch.id)}/students`,
@@ -593,6 +734,13 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         body: JSON.stringify({ ...newStudentForm, submittedBy: studioName }),
       }
     );
+    if (res.status === 403) {
+      const errBody = await res.json().catch(() => ({}));
+      if (errBody?.code === 'TRIAL_EXPIRED') {
+        handleTrialExpiredResponse();
+        return;
+      }
+    }
     if (res.ok) {
       const body = await res.json();
       const created = body.student as StudentRecord;
@@ -620,6 +768,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
 
   const handleSaveStudentEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (accessState.isExpired) {
+      setTrialLockoutModalOpen(true);
+      return;
+    }
     if (!activeBatch || !editingStudent) return;
     setSavingStudentEdit(true);
     try {
@@ -634,6 +786,13 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
       if (res.status === 401) {
         onSessionExpired();
         return;
+      }
+      if (res.status === 403) {
+        const errBody = await res.json().catch(() => ({}));
+        if (errBody?.code === 'TRIAL_EXPIRED') {
+          handleTrialExpiredResponse();
+          return;
+        }
       }
       if (res.ok) {
         const body = await res.json();
@@ -654,11 +813,22 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
   };
 
   const handleDeleteStudent = async (studentId: string) => {
+    if (accessState.isExpired) {
+      setTrialLockoutModalOpen(true);
+      return;
+    }
     if (!activeBatch) return;
     const res = await fetch(
       `/api/studio/batches/${encodeURIComponent(activeBatch.id)}/students/${encodeURIComponent(studentId)}`,
       { method: 'DELETE', headers: authHeaders }
     );
+    if (res.status === 403) {
+      const errBody = await res.json().catch(() => ({}));
+      if (errBody?.code === 'TRIAL_EXPIRED') {
+        handleTrialExpiredResponse();
+        return;
+      }
+    }
     if (res.ok) {
       setBatches((prev) =>
         prev.map((b) =>
@@ -896,6 +1066,25 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => setWorkspaceView('plans')}
+            title="View subscription & trial countdown"
+            className={`hidden md:inline-flex h-8 px-2.5 rounded-lg border text-[11px] font-semibold font-mono tabular-nums items-center gap-1.5 whitespace-nowrap transition-colors ${
+              accessState.isExpired
+                ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100'
+                : accessState.hasActivePaidPlan
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+            }`}
+          >
+            <Clock className="w-3 h-3" />
+            {accessState.isExpired
+              ? 'Trial Expired'
+              : accessState.hasActivePaidPlan
+                ? `${user.planId === 'yearly' ? 'Yearly' : 'Monthly'} · ${accessState.remainingLabel}`
+                : `Trial · ${accessState.remainingLabel}`}
+          </button>
+          <button
+            type="button"
             disabled={backupBusy}
             onClick={handleDownloadFullBackup}
             title="Download full JSON backup of all your workspace data"
@@ -920,10 +1109,20 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           <button
             type="button"
             disabled={!activeBatch}
-            onClick={() => setShareOpen(true)}
-            className="h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
+            onClick={() => {
+              if (accessState.isExpired) {
+                setTrialLockoutModalOpen(true);
+              } else {
+                setShareOpen(true);
+              }
+            }}
+            className={`h-9 px-3.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors ${
+              accessState.isExpired
+                ? 'border-slate-200 bg-slate-100 text-slate-500'
+                : 'border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700'
+            }`}
           >
-            <Share2 className="w-3.5 h-3.5" />
+            {accessState.isExpired ? <Lock className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
             Share Teacher Form
           </button>
           <button
@@ -946,6 +1145,67 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           </button>
         </div>
       </header>
+
+      {/* Account 1-Day Trial / Expiry Banner */}
+      {accessState.isExpired ? (
+        <div className="no-print px-5 py-2.5 bg-red-50 border-b border-red-200 text-xs text-red-950 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>
+              <strong>1-Day Trial Expired — Subscribe to Continue ($13/mo or $116/yr).</strong>{' '}
+              Editing, adding records, and Teacher Intake links are paused. Support:{' '}
+              <a href={`tel:${supportPhone}`} className="font-mono font-semibold underline">
+                {supportPhone}
+              </a>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={handleDownloadFullBackup}
+              className="h-7 px-3 rounded-md border border-red-300 bg-white hover:bg-red-100 text-[11px] font-semibold text-red-800 inline-flex items-center gap-1.5"
+            >
+              <FileDown className="w-3 h-3" />
+              {backupBusy ? 'Saving...' : 'Download Full Backup (.json)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceView('plans')}
+              className="h-7 px-3 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold inline-flex items-center gap-1.5"
+            >
+              <CreditCard className="w-3 h-3" />
+              Subscribe ($13/mo or $116/yr)
+            </button>
+          </div>
+        </div>
+      ) : (
+        !accessState.hasActivePaidPlan && (
+          <div className="no-print px-5 py-2 bg-slate-50 border-b border-slate-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Clock className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+              <span>
+                <strong>1-Day Free Trial:</strong>{' '}
+                <span className="font-mono tabular-nums font-semibold text-blue-700">
+                  {accessState.remainingLabel}
+                </span>{' '}
+                (expires{' '}
+                <span className="tabular-nums">
+                  {new Date(accessState.trialEndsAt).toLocaleString()}
+                </span>
+                ). Subscribe anytime for $13/mo or $116/yr.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWorkspaceView('plans')}
+              className="text-xs font-semibold text-blue-700 hover:underline shrink-0"
+            >
+              View Plans ($13/mo · $116/yr) &rarr;
+            </button>
+          </div>
+        )
+      )}
 
       {batchReminder && (
         <div className="no-print px-5 py-2.5 bg-blue-50 border-b border-blue-200 text-xs text-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -1083,11 +1343,17 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setCreatingBatch((v) => !v)}
-              title="Create new school batch"
+              onClick={() => {
+                if (accessState.isExpired) {
+                  setTrialLockoutModalOpen(true);
+                } else {
+                  setCreatingBatch((v) => !v);
+                }
+              }}
+              title={accessState.isExpired ? 'Trial expired — subscribe to create batches' : 'Create new school batch'}
               className="w-7 h-7 rounded-md bg-slate-900 text-white hover:bg-slate-800 flex items-center justify-center shrink-0 transition-colors"
             >
-              <Plus className="w-4 h-4" />
+              {accessState.isExpired ? <Lock className="w-3.5 h-3.5" /> : <Plus className="w-4 h-4" />}
             </button>
           </div>
 
@@ -1258,6 +1524,8 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             onCreate={handleCreateCustomer}
             onUpdate={handleUpdateCustomer}
             onDelete={handleDeleteCustomer}
+            trialExpired={accessState.isExpired}
+            onOpenPlans={() => setWorkspaceView('plans')}
           />
         ) : workspaceView === 'plans' ? (
           <SubscriptionPlansWorkspace
@@ -1266,6 +1534,8 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             supportPhone={supportPhone}
             onUserUpdated={onUserUpdated}
             onSessionExpired={onSessionExpired}
+            onDownloadFullBackup={handleDownloadFullBackup}
+            backupBusy={backupBusy}
           />
         ) : workspaceView === 'support' ? (
           <SupportDeskWorkspace
@@ -1298,6 +1568,8 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
             onSessionExpired={onSessionExpired}
             onExportCsv={handleExportCsv}
             onExportCustomersCsv={handleExportCustomersCsv}
+            trialExpired={accessState.isExpired}
+            onOpenPlans={() => setWorkspaceView('plans')}
           />
         ) : workspaceView === 'students' ? (
           /* 3. STUDENTS ROSTER VIEW */
@@ -1319,11 +1591,16 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    disabled={accessState.isExpired}
                     onClick={() => setAddingStudent((v) => !v)}
-                    className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                    className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-45"
                   >
-                    <UserPlus className="w-3.5 h-3.5 text-blue-700" />
-                    Add Student
+                    {accessState.isExpired ? (
+                      <Lock className="w-3.5 h-3.5 text-slate-500" />
+                    ) : (
+                      <UserPlus className="w-3.5 h-3.5 text-blue-700" />
+                    )}
+                    {accessState.isExpired ? 'Add Locked' : 'Add Student'}
                   </button>
                   <button
                     type="button"
@@ -1553,17 +1830,19 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
                               </button>
                               <button
                                 type="button"
+                                disabled={accessState.isExpired}
                                 onClick={() => setEditingStudent({ ...st })}
-                                className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50"
-                                title="Edit / Fix Student"
+                                className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 disabled:opacity-40"
+                                title={accessState.isExpired ? 'Trial expired — subscribe to edit' : 'Edit / Fix Student'}
                               >
                                 <Pencil className="w-3.5 h-3.5 inline" />
                               </button>
                               <button
                                 type="button"
+                                disabled={accessState.isExpired}
                                 onClick={() => handleDeleteStudent(st.id)}
-                                className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-red-600 hover:bg-red-50"
-                                title="Delete student"
+                                className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                                title={accessState.isExpired ? 'Trial expired — subscribe to delete' : 'Delete student'}
                               >
                                 <Trash2 className="w-3.5 h-3.5 inline" />
                               </button>
@@ -2038,6 +2317,152 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
                     ? new Date(user.lastBackupAt).toLocaleString()
                     : 'Not backed up yet'}
                 </strong>
+              </span>
+              <a
+                href={`tel:${supportPhone}`}
+                className="font-mono font-semibold text-blue-700 hover:underline"
+              >
+                {supportPhone}
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1-Day Trial Expired Lockout Modal (Backup & CSV Exports Remain Unlocked) */}
+      {trialLockoutModalOpen && accessState.isExpired && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-red-50 border border-red-200 flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4 text-red-600" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 font-display">
+                    1-Day Trial Expired — Subscribe to Continue
+                  </h2>
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    $13/mo or $116/yr · Full Backup Always Unlocked
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTrialLockoutModalOpen(false)}
+                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Your 24-hour free trial has ended. Creating or editing batches, customers, and
+                students, or sharing Teacher Intake links is paused until you activate{' '}
+                <strong>Studio Monthly ($13/mo)</strong> or <strong>Studio Yearly ($116/yr)</strong>.
+              </p>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="text-[11px] font-semibold text-slate-800 uppercase tracking-wider">
+                  Your Data Exports Are Always Unlocked
+                </div>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={handleDownloadFullBackup}
+                    className="w-full h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-800 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <DatabaseBackup className="w-3.5 h-3.5" />
+                    {backupBusy ? 'Preparing Backup...' : 'Download Full Backup (.json)'}
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={!activeBatch || activeBatch.students.length === 0}
+                      onClick={handleExportCsv}
+                      className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center justify-center gap-1 disabled:opacity-40"
+                    >
+                      <FileDown className="w-3 h-3 text-blue-700" />
+                      Students (CSV)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={customers.length === 0}
+                      onClick={handleExportCustomersCsv}
+                      className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center justify-center gap-1 disabled:opacity-40"
+                    >
+                      <FileDown className="w-3 h-3 text-blue-700" />
+                      Customers (CSV)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {lockoutPayMessage && (
+                <div
+                  className={`px-3.5 py-2.5 rounded-lg border text-xs ${
+                    lockoutPayMessage.type === 'error'
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : 'bg-blue-50 border-blue-200 text-blue-900'
+                  }`}
+                >
+                  {lockoutPayMessage.text}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={lockoutPayBusy !== null}
+                  onClick={() => handleLockoutRazorpaySubscribe('monthly')}
+                  className="w-full h-10 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  {lockoutPayBusy === 'monthly'
+                    ? lockoutPayStatus || 'Processing...'
+                    : 'Subscribe Monthly — $13/mo'}
+                </button>
+                <button
+                  type="button"
+                  disabled={lockoutPayBusy !== null}
+                  onClick={() => handleLockoutRazorpaySubscribe('yearly')}
+                  className="w-full h-10 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  {lockoutPayBusy === 'yearly'
+                    ? lockoutPayStatus || 'Processing...'
+                    : 'Subscribe Yearly — $116/yr (Save 26%)'}
+                </button>
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={lockoutPayBusy !== null}
+                    onClick={() => {
+                      setTrialLockoutModalOpen(false);
+                      setWorkspaceView('plans');
+                    }}
+                    className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                  >
+                    Manual Upgrade / Plans
+                  </button>
+                  <button
+                    type="button"
+                    disabled={lockoutPayBusy !== null}
+                    onClick={() => setTrialLockoutModalOpen(false)}
+                    className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600"
+                  >
+                    Browse Exports
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 text-[11px] text-slate-600 flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5">
+                <Headphones className="w-3.5 h-3.5 text-blue-700" />
+                Activation &amp; Billing Helpline:
               </span>
               <a
                 href={`tel:${supportPhone}`}

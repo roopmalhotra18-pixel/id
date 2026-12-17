@@ -2,13 +2,20 @@ import crypto from 'crypto';
 import fs from 'fs';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
-import { createDefaultTemplate, createSeedBatches, SUPPORT_PHONE } from '../defaults';
+import {
+  createDefaultTemplate,
+  createSeedBatches,
+  SUPPORT_PHONE,
+  TRIAL_DURATION_MS,
+} from '../defaults';
 import {
   AdminUserSummary,
   AuthUser,
   CardTemplateConfig,
   CustomerRecord,
   FormFieldsConfig,
+  PaymentTransactionRecord,
+  PaymentTransactionStatus,
   PlatformPublicStatus,
   PlatformSettings,
   RestoreBackupSummary,
@@ -65,6 +72,7 @@ sqlite.exec(`
     plan_id TEXT NOT NULL DEFAULT 'free',
     plan_status TEXT NOT NULL DEFAULT 'active',
     plan_expires_at TEXT NOT NULL DEFAULT '',
+    trial_ends_at TEXT NOT NULL DEFAULT '',
     last_backup_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -167,6 +175,24 @@ sqlite.exec(`
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_support_user_id ON support_tickets(user_id);
+
+  CREATE TABLE IF NOT EXISTS payment_transactions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plan_id TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'razorpay',
+    razorpay_order_id TEXT NOT NULL UNIQUE,
+    razorpay_payment_id TEXT NOT NULL DEFAULT '',
+    razorpay_signature TEXT NOT NULL DEFAULT '',
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    status TEXT NOT NULL DEFAULT 'created',
+    verified_via TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_payment_tx_user_id ON payment_transactions(user_id);
+  CREATE INDEX IF NOT EXISTS idx_payment_tx_order_id ON payment_transactions(razorpay_order_id);
 `);
 
 // Safe schema migration for pre-existing users tables
@@ -180,6 +206,9 @@ if (!userColNames.has('plan_status')) {
 }
 if (!userColNames.has('plan_expires_at')) {
   sqlite.exec("ALTER TABLE users ADD COLUMN plan_expires_at TEXT NOT NULL DEFAULT ''");
+}
+if (!userColNames.has('trial_ends_at')) {
+  sqlite.exec("ALTER TABLE users ADD COLUMN trial_ends_at TEXT NOT NULL DEFAULT ''");
 }
 if (!userColNames.has('last_backup_at')) {
   sqlite.exec("ALTER TABLE users ADD COLUMN last_backup_at TEXT NOT NULL DEFAULT ''");
@@ -222,18 +251,44 @@ function normalizePlanStatus(raw: unknown): SubscriptionStatus {
 }
 
 function mapUserRow(row: Record<string, unknown>): AuthUser {
+  const role: UserRole = row.role === 'super_admin' ? 'super_admin' : 'user';
+  const planId = normalizePlanId(row.plan_id);
+  const createdAt = String(row.created_at);
+  const createdMs = Date.parse(createdAt) || Date.now();
+  const trialEndsAt =
+    String(row.trial_ends_at || '') ||
+    (role === 'user' ? new Date(createdMs + TRIAL_DURATION_MS).toISOString() : '');
+  const rawPlanExpires = String(row.plan_expires_at || '');
+  const planExpiresAt = rawPlanExpires || (planId === 'free' ? trialEndsAt : '');
+  let planStatus = normalizePlanStatus(row.plan_status);
+
+  if (role === 'user' && planStatus !== 'pending_upgrade') {
+    if (planId === 'free') {
+      const trialEndMs = Date.parse(trialEndsAt);
+      if (!Number.isNaN(trialEndMs) && Date.now() >= trialEndMs) {
+        planStatus = 'expired';
+      }
+    } else if (planExpiresAt) {
+      const paidEndMs = Date.parse(planExpiresAt);
+      if (!Number.isNaN(paidEndMs) && Date.now() >= paidEndMs) {
+        planStatus = 'expired';
+      }
+    }
+  }
+
   return {
     id: String(row.id),
     email: String(row.email),
     fullName: String(row.full_name),
     businessName: String(row.business_name),
-    role: (row.role === 'super_admin' ? 'super_admin' : 'user') as UserRole,
+    role,
     status: (row.status === 'suspended' ? 'suspended' : 'active') as UserStatus,
-    planId: normalizePlanId(row.plan_id),
-    planStatus: normalizePlanStatus(row.plan_status),
-    planExpiresAt: String(row.plan_expires_at || ''),
+    planId,
+    planStatus,
+    planExpiresAt,
+    trialEndsAt,
     lastBackupAt: String(row.last_backup_at || ''),
-    createdAt: String(row.created_at),
+    createdAt,
   };
 }
 
@@ -320,14 +375,17 @@ export function createUserAccount(input: {
   password: string;
   role: UserRole;
 }): AuthUser {
-  const now = new Date().toISOString();
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const trialEndsAt =
+    input.role === 'user' ? new Date(nowDate.getTime() + TRIAL_DURATION_MS).toISOString() : '';
   const id = `usr_${crypto.randomUUID()}`;
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = hashPassword(input.password, salt);
   sqlite
     .prepare(
-      `INSERT INTO users (id, email, full_name, business_name, password_salt, password_hash, role, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`
+      `INSERT INTO users (id, email, full_name, business_name, password_salt, password_hash, role, status, plan_id, plan_status, plan_expires_at, trial_ends_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'free', 'active', ?, ?, ?, ?)`
     )
     .run(
       id,
@@ -337,6 +395,8 @@ export function createUserAccount(input: {
       salt,
       hash,
       input.role,
+      trialEndsAt,
+      trialEndsAt,
       now,
       now
     );
@@ -816,7 +876,7 @@ export function forTenant(userId: string) {
     },
     createSubscriptionRequest(input: {
       requestedPlan: SubscriptionPlanId;
-      amountInr: number;
+      amountUsd: number;
       paymentReference: string;
       notes: string;
     }): SubscriptionRequestRecord {
@@ -831,7 +891,7 @@ export function forTenant(userId: string) {
           id,
           userId,
           input.requestedPlan,
-          input.amountInr,
+          input.amountUsd,
           input.paymentReference,
           input.notes,
           now,
@@ -853,21 +913,76 @@ export function forTenant(userId: string) {
     },
     activatePlanDirectly(planId: SubscriptionPlanId, durationDays?: number): AuthUser {
       const now = new Date();
-      let expiresAt = '';
+      const existing = getUserById(userId);
+      let expiresAt = existing?.trialEndsAt || '';
+      let nextStatus: SubscriptionStatus = 'active';
+
       if (planId === 'monthly') {
         const d = new Date(now.getTime() + (durationDays || 30) * 86400000);
         expiresAt = d.toISOString();
       } else if (planId === 'yearly') {
         const d = new Date(now.getTime() + (durationDays || 365) * 86400000);
         expiresAt = d.toISOString();
+      } else {
+        const trialEndMs = expiresAt ? Date.parse(expiresAt) : 0;
+        if (!trialEndMs || now.getTime() >= trialEndMs) {
+          nextStatus = 'expired';
+        }
       }
+
       sqlite
         .prepare(
-          "UPDATE users SET plan_id = ?, plan_status = 'active', plan_expires_at = ?, updated_at = ? WHERE id = ?"
+          'UPDATE users SET plan_id = ?, plan_status = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
         )
-        .run(planId, expiresAt, now.toISOString(), userId);
+        .run(planId, nextStatus, expiresAt, now.toISOString(), userId);
       scheduleCloudSync();
       return getUserById(userId)!;
+    },
+
+    // 7B. USER-SCOPED RAZORPAY PAYMENT TRANSACTIONS
+    listPaymentTransactions(): PaymentTransactionRecord[] {
+      const rows = sqlite
+        .prepare('SELECT * FROM payment_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 50')
+        .all(userId) as Record<string, unknown>[];
+      return rows.map(mapPaymentTransactionRow);
+    },
+    createRazorpayOrderRecord(input: {
+      planId: 'monthly' | 'yearly';
+      razorpayOrderId: string;
+      amountCents: number;
+      currency: 'USD';
+    }): PaymentTransactionRecord {
+      const id = `pay_${crypto.randomBytes(6).toString('hex')}`;
+      const now = new Date().toISOString();
+      sqlite
+        .prepare(
+          `INSERT INTO payment_transactions (
+            id, user_id, plan_id, provider, razorpay_order_id, razorpay_payment_id, razorpay_signature,
+            amount_cents, currency, status, verified_via, created_at, updated_at
+          ) VALUES (?, ?, ?, 'razorpay', ?, '', '', ?, ?, 'created', '', ?, ?)`
+        )
+        .run(
+          id,
+          userId,
+          input.planId,
+          input.razorpayOrderId,
+          input.amountCents,
+          input.currency,
+          now,
+          now
+        );
+      const row = sqlite
+        .prepare('SELECT * FROM payment_transactions WHERE id = ? AND user_id = ? LIMIT 1')
+        .get(id, userId) as Record<string, unknown>;
+      scheduleCloudSync();
+      return mapPaymentTransactionRow(row);
+    },
+    getPaymentTransactionByOrderId(orderId: string): PaymentTransactionRecord | null {
+      const row = sqlite
+        .prepare('SELECT * FROM payment_transactions WHERE razorpay_order_id = ? AND user_id = ? LIMIT 1')
+        .get(orderId, userId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      return mapPaymentTransactionRow(row);
     },
 
     // 8. USER-SCOPED BACKUP & RESTORE
@@ -1067,13 +1182,141 @@ function mapSubscriptionRequestRow(r: Record<string, unknown>): SubscriptionRequ
     userName: String(r.user_name || ''),
     businessName: String(r.business_name || ''),
     requestedPlan: normalizePlanId(r.requested_plan),
-    amountInr: Number(r.amount_inr || 0),
+    amountUsd: Number(r.amount_inr || 0),
     paymentReference: String(r.payment_reference || ''),
     notes: String(r.notes || ''),
     status,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
+}
+
+function mapPaymentTransactionRow(r: Record<string, unknown>): PaymentTransactionRecord {
+  const statusRaw = String(r.status || 'created');
+  const status: PaymentTransactionStatus =
+    statusRaw === 'captured' || statusRaw === 'failed' ? statusRaw : 'created';
+  const viaRaw = String(r.verified_via || '');
+  const verifiedVia: 'checkout' | 'webhook' | '' =
+    viaRaw === 'checkout' || viaRaw === 'webhook' ? viaRaw : '';
+  return {
+    id: String(r.id),
+    userId: String(r.user_id),
+    planId: String(r.plan_id) === 'yearly' ? 'yearly' : 'monthly',
+    provider: 'razorpay',
+    razorpayOrderId: String(r.razorpay_order_id),
+    razorpayPaymentId: String(r.razorpay_payment_id || ''),
+    amountCents: Number(r.amount_cents || 0),
+    currency: 'USD',
+    status,
+    verifiedVia,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export function getPaymentTransactionByOrderIdGlobal(orderId: string): PaymentTransactionRecord | null {
+  const row = sqlite
+    .prepare('SELECT * FROM payment_transactions WHERE razorpay_order_id = ? LIMIT 1')
+    .get(orderId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return mapPaymentTransactionRow(row);
+}
+
+export function markRazorpayPaymentCapturedAndActivate(input: {
+  orderId: string;
+  userId?: string;
+  paymentId: string;
+  signature: string;
+  verifiedVia: 'checkout' | 'webhook';
+  expectedAmountCents?: number;
+  expectedCurrency?: string;
+}): {
+  status: 'not_found' | 'amount_mismatch' | 'already_captured' | 'captured';
+  transaction?: PaymentTransactionRecord;
+  user?: AuthUser;
+} {
+  sqlite.exec('BEGIN IMMEDIATE;');
+  try {
+    const row = sqlite
+      .prepare('SELECT * FROM payment_transactions WHERE razorpay_order_id = ? LIMIT 1')
+      .get(input.orderId) as Record<string, unknown> | undefined;
+    if (!row || (input.userId && String(row.user_id) !== input.userId)) {
+      sqlite.exec('ROLLBACK;');
+      return { status: 'not_found' };
+    }
+
+    if (
+      input.expectedAmountCents !== undefined &&
+      Number(row.amount_cents) !== input.expectedAmountCents
+    ) {
+      sqlite.exec('ROLLBACK;');
+      return { status: 'amount_mismatch' };
+    }
+
+    if (
+      input.expectedCurrency !== undefined &&
+      String(row.currency).toUpperCase() !== input.expectedCurrency.toUpperCase()
+    ) {
+      sqlite.exec('ROLLBACK;');
+      return { status: 'amount_mismatch' };
+    }
+
+    const ownerUserId = String(row.user_id);
+    if (String(row.status) === 'captured') {
+      sqlite.exec('COMMIT;');
+      return {
+        status: 'already_captured',
+        transaction: mapPaymentTransactionRow(row),
+        user: getUserById(ownerUserId) || undefined,
+      };
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const planId: 'monthly' | 'yearly' = String(row.plan_id) === 'yearly' ? 'yearly' : 'monthly';
+    const durationDays = planId === 'yearly' ? 365 : 30;
+
+    const owner = getUserById(ownerUserId);
+    const existingEndMs =
+      owner && (owner.planId === 'monthly' || owner.planId === 'yearly') && owner.planExpiresAt
+        ? Date.parse(owner.planExpiresAt)
+        : 0;
+    const baseMs =
+      !Number.isNaN(existingEndMs) && existingEndMs > now.getTime()
+        ? existingEndMs
+        : now.getTime();
+    const expiresAt = new Date(baseMs + durationDays * 86400000).toISOString();
+
+    sqlite
+      .prepare(
+        `UPDATE payment_transactions
+         SET status = 'captured', razorpay_payment_id = ?, razorpay_signature = ?, verified_via = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(input.paymentId, input.signature, input.verifiedVia, nowIso, String(row.id));
+
+    sqlite
+      .prepare(
+        "UPDATE users SET plan_id = ?, plan_status = 'active', plan_expires_at = ?, updated_at = ? WHERE id = ?"
+      )
+      .run(planId, expiresAt, nowIso, ownerUserId);
+
+    const updatedTxRow = sqlite
+      .prepare('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1')
+      .get(String(row.id)) as Record<string, unknown>;
+
+    sqlite.exec('COMMIT;');
+    scheduleCloudSync();
+
+    return {
+      status: 'captured',
+      transaction: mapPaymentTransactionRow(updatedTxRow),
+      user: getUserById(ownerUserId) || undefined,
+    };
+  } catch (err) {
+    sqlite.exec('ROLLBACK;');
+    throw err;
+  }
 }
 
 function mapTicketRow(r: Record<string, unknown>): SupportTicket {
@@ -1220,17 +1463,23 @@ export const adminDb = {
     const target = getUserById(targetUserId);
     if (!target || target.role === 'super_admin') return null;
     const now = new Date();
-    let expiresAt = '';
+    let expiresAt = target.trialEndsAt;
+    let nextStatus: SubscriptionStatus = 'active';
     if (planId === 'monthly') {
       expiresAt = new Date(now.getTime() + 30 * 86400000).toISOString();
     } else if (planId === 'yearly') {
       expiresAt = new Date(now.getTime() + 365 * 86400000).toISOString();
+    } else {
+      const trialEndMs = expiresAt ? Date.parse(expiresAt) : 0;
+      if (!trialEndMs || now.getTime() >= trialEndMs) {
+        nextStatus = 'expired';
+      }
     }
     sqlite
       .prepare(
-        "UPDATE users SET plan_id = ?, plan_status = 'active', plan_expires_at = ?, updated_at = ? WHERE id = ?"
+        'UPDATE users SET plan_id = ?, plan_status = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
       )
-      .run(planId, expiresAt, now.toISOString(), targetUserId);
+      .run(planId, nextStatus, expiresAt, now.toISOString(), targetUserId);
     scheduleCloudSync();
     return getUserById(targetUserId);
   },

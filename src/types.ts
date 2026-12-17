@@ -222,8 +222,8 @@ export interface SubscriptionPlanInfo {
   id: SubscriptionPlanId;
   name: string;
   audience: string;
-  priceInr: number;
-  billingCycle: 'forever' | 'monthly' | 'yearly';
+  priceUsd: number;
+  billingCycle: 'trial' | 'monthly' | 'yearly';
   maxBatches: number | null;
   maxStudentsPerBatch: number | null;
   maxCustomers: number | null;
@@ -237,7 +237,7 @@ export interface SubscriptionRequestRecord {
   userName: string;
   businessName: string;
   requestedPlan: SubscriptionPlanId;
-  amountInr: number;
+  amountUsd: number;
   paymentReference: string;
   notes: string;
   status: SubscriptionRequestStatus;
@@ -255,6 +255,7 @@ export interface AuthUser {
   planId: SubscriptionPlanId;
   planStatus: SubscriptionStatus;
   planExpiresAt: string;
+  trialEndsAt: string;
   lastBackupAt?: string;
   createdAt: string;
 }
@@ -315,3 +316,29 @@ export interface RestoreBackupSummary {
   batches: SchoolBatch[];
   customers: CustomerRecord[];
 }
+
+export type PaymentTransactionStatus = 'created' | 'captured' | 'failed';
+
+export interface PaymentTransactionRecord {
+  id: string;
+  userId: string;
+  planId: 'monthly' | 'yearly';
+  provider: 'razorpay';
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  amountCents: number;
+  currency: 'USD';
+  status: PaymentTransactionStatus;
+  verifiedVia: 'checkout' | 'webhook' | '';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RazorpayOrderPayload {
+  keyId: string;
+  orderId: string;
+  amount: number;
+  currency: 'USD';
+  plan: 'monthly' | 'yearly';
+}
+

@@ -1,4 +1,5 @@
 import {
+  AuthUser,
   CardElementId,
   CardSizePreset,
   CardTemplateConfig,
@@ -12,29 +13,31 @@ import {
 
 export const SUPPORT_PHONE = '6264514281';
 export const SUPPORT_HOURS = 'Mon–Sat · 9:00 AM – 8:00 PM';
+export const TRIAL_DURATION_HOURS = 24;
+export const TRIAL_DURATION_MS = TRIAL_DURATION_HOURS * 60 * 60 * 1000;
 
 export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanId, SubscriptionPlanInfo> = {
   free: {
     id: 'free',
-    name: 'Starter Plan',
-    audience: 'For individual trial & single-school testing',
-    priceInr: 0,
-    billingCycle: 'forever',
+    name: '1-Day Free Trial',
+    audience: '24-hour full access from account registration',
+    priceUsd: 0,
+    billingCycle: 'trial',
     maxBatches: 2,
     maxStudentsPerBatch: 50,
     maxCustomers: 25,
     highlights: [
-      'Up to 2 School ID Batches',
-      'Up to 50 Students per Batch',
-      'Up to 25 Customer Records',
-      'Teacher Intake Link & 300-DPI Export',
+      'Full Studio Access for 24 Hours',
+      'Up to 2 School ID Batches (50 Students/Batch)',
+      'Up to 25 Customer Records & Teacher Link',
+      'Full JSON Backup & Excel CSV Exports Always Available',
     ],
   },
   monthly: {
     id: 'monthly',
-    name: 'Studio Pro Monthly',
+    name: 'Studio Monthly',
     audience: 'For active print shops & school card vendors',
-    priceInr: 499,
+    priceUsd: 13,
     billingCycle: 'monthly',
     maxBatches: 25,
     maxStudentsPerBatch: 1000,
@@ -43,14 +46,14 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanId, SubscriptionPlanInfo
       'Up to 25 School ID Batches',
       'Up to 1,000 Students per Batch',
       'Unlimited Customer Records',
-      'Excel / Photo ZIP Import & Copyright Tools',
+      'Excel / Photo ZIP Import & Teacher Intake Portals',
     ],
   },
   yearly: {
     id: 'yearly',
-    name: 'Studio Pro Yearly',
-    audience: 'For scaling agencies & multi-district print studios',
-    priceInr: 4499,
+    name: 'Studio Yearly',
+    audience: 'For scaling agencies — save $40/year vs monthly',
+    priceUsd: 116,
     billingCycle: 'yearly',
     maxBatches: null,
     maxStudentsPerBatch: null,
@@ -59,10 +62,85 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanId, SubscriptionPlanInfo
       'Unlimited School ID Batches',
       'Unlimited Students & Photos per Batch',
       'Unlimited Customer Directory',
-      'Save 25% vs Monthly + Priority Phone Support',
+      'Save 26% ($9.67/mo) + Priority Support (6264514281)',
     ],
   },
 };
+
+export interface SubscriptionAccessState {
+  hasActivePaidPlan: boolean;
+  isTrialActive: boolean;
+  isExpired: boolean;
+  trialEndsAt: string;
+  activeExpiresAt: string;
+  remainingMs: number;
+  remainingLabel: string;
+}
+
+export function formatRemainingDuration(ms: number): string {
+  if (ms <= 0) return 'Expired';
+  const totalMinutes = Math.ceil(ms / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `${days}d ${hours}h left`;
+  if (hours > 0) return `${hours}h ${minutes}m left`;
+  return `${minutes}m left`;
+}
+
+export function getSubscriptionAccessState(
+  user: Pick<AuthUser, 'role' | 'planId' | 'planStatus' | 'planExpiresAt' | 'trialEndsAt' | 'createdAt'>,
+  nowMs = Date.now()
+): SubscriptionAccessState {
+  const createdMs = Date.parse(user.createdAt) || nowMs;
+  const computedTrialEndsAt =
+    user.trialEndsAt || new Date(createdMs + TRIAL_DURATION_MS).toISOString();
+  const trialEndMs = Date.parse(computedTrialEndsAt) || createdMs + TRIAL_DURATION_MS;
+
+  if (user.role === 'super_admin') {
+    return {
+      hasActivePaidPlan: true,
+      isTrialActive: false,
+      isExpired: false,
+      trialEndsAt: computedTrialEndsAt,
+      activeExpiresAt: '',
+      remainingMs: Number.MAX_SAFE_INTEGER,
+      remainingLabel: 'Owner Unlimited',
+    };
+  }
+
+  if (user.planId === 'monthly' || user.planId === 'yearly') {
+    const paidEndMs = user.planExpiresAt ? Date.parse(user.planExpiresAt) : NaN;
+    const paidValid =
+      user.planStatus !== 'expired' && (Number.isNaN(paidEndMs) || paidEndMs > nowMs);
+    const remainingMs = Number.isNaN(paidEndMs) ? TRIAL_DURATION_MS : Math.max(0, paidEndMs - nowMs);
+    return {
+      hasActivePaidPlan: paidValid,
+      isTrialActive: false,
+      isExpired: !paidValid,
+      trialEndsAt: computedTrialEndsAt,
+      activeExpiresAt: user.planExpiresAt || '',
+      remainingMs,
+      remainingLabel: paidValid
+        ? Number.isNaN(paidEndMs)
+          ? 'Active'
+          : formatRemainingDuration(remainingMs)
+        : 'Subscription Expired',
+    };
+  }
+
+  const remainingMs = Math.max(0, trialEndMs - nowMs);
+  const trialValid = remainingMs > 0 && user.planStatus !== 'expired';
+  return {
+    hasActivePaidPlan: false,
+    isTrialActive: trialValid,
+    isExpired: !trialValid,
+    trialEndsAt: computedTrialEndsAt,
+    activeExpiresAt: computedTrialEndsAt,
+    remainingMs,
+    remainingLabel: trialValid ? formatRemainingDuration(remainingMs) : '1-Day Trial Expired',
+  };
+}
 
 export const STUDIO_FONT_OPTIONS = [
   { label: 'Plus Jakarta Sans', value: '"Plus Jakarta Sans", sans-serif' },

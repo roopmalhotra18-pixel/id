@@ -15,7 +15,7 @@ import {
   UserX,
   X,
 } from 'lucide-react';
-import { SUBSCRIPTION_PLANS } from '../defaults';
+import { getSubscriptionAccessState, SUBSCRIPTION_PLANS } from '../defaults';
 import {
   AdminUserSummary,
   AuthUser,
@@ -552,19 +552,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               {u.role === 'super_admin' ? (
                                 <span className="text-[11px] text-slate-400">Owner</span>
                               ) : (
-                                <select
-                                  aria-label={`Plan for ${u.email}`}
-                                  disabled={busyUserId === u.id}
-                                  value={u.planId}
-                                  onChange={(e) =>
-                                    handleChangeUserPlan(u, e.target.value as SubscriptionPlanId)
-                                  }
-                                  className="h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-600"
-                                >
-                                  <option value="free">Starter Free</option>
-                                  <option value="monthly">Pro Monthly (₹499/mo)</option>
-                                  <option value="yearly">Pro Yearly (₹4,499/yr)</option>
-                                </select>
+                                <div className="space-y-1">
+                                  <select
+                                    aria-label={`Plan for ${u.email}`}
+                                    disabled={busyUserId === u.id}
+                                    value={u.planId}
+                                    onChange={(e) =>
+                                      handleChangeUserPlan(u, e.target.value as SubscriptionPlanId)
+                                    }
+                                    className="h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-600"
+                                  >
+                                    <option value="free">1-Day Trial ($0)</option>
+                                    <option value="monthly">Studio Monthly ($13/mo)</option>
+                                    <option value="yearly">Studio Yearly ($116/yr)</option>
+                                  </select>
+                                  <div
+                                    className={`text-[11px] font-mono tabular-nums ${
+                                      getSubscriptionAccessState(u).isExpired
+                                        ? 'text-red-600 font-semibold'
+                                        : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {getSubscriptionAccessState(u).remainingLabel}
+                                  </div>
+                                </div>
                               )}
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
@@ -630,15 +641,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <CreditCard className="w-4 h-4 text-blue-700" />
-                    <h2 className="text-sm font-semibold text-slate-900 font-display">
-                      Subscription Upgrade Requests (Monthly &amp; Yearly)
+                      <h2 className="text-sm font-semibold text-slate-900 font-display">
+                      Subscription Upgrade Requests (Monthly $13 · Yearly $116)
                     </h2>
                   </div>
                 </div>
                 {subscriptionRequests.length === 0 ? (
                   <div className="p-10 text-center text-xs text-slate-500">
-                    No subscription upgrade requests yet. You can also assign Monthly or Yearly
-                    plans directly in the Registered Users table.
+                    No subscription upgrade requests yet. You can also assign Monthly ($13/mo) or
+                    Yearly ($116/yr) plans directly in the Registered Users table.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
@@ -665,7 +676,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 reqRow.requestedPlan}
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
-                              &#8377;{reqRow.amountInr.toLocaleString('en-IN')}
+                              ${reqRow.amountUsd.toLocaleString('en-US')}
                             </td>
                             <td className="py-3 px-4">
                               <div className="font-mono text-slate-800">

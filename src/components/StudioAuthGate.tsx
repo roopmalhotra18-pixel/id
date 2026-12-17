@@ -132,7 +132,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
               {isAdminMode
                 ? 'Restricted owner access to manage registered users, global settings, and platform support.'
                 : mode === 'signup'
-                  ? 'Register your own private workspace for Customer Details, ID Card Studio, and Teacher Intake Portals.'
+                  ? 'Start with a 1-day (24-hour) free trial of CardCraft Studio ($13/mo or $116/yr thereafter) with private Customers, Batches, and Teacher Intake Portals.'
                   : 'Sign in to access your private ID card studio and customer directory.'}
             </p>
           </div>

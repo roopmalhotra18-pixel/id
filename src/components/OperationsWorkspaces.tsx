@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   FileDown,
+  Lock,
   Pencil,
   Plus,
   Search,
@@ -70,6 +71,8 @@ interface CustomersWorkspaceProps {
     payload: Omit<CustomerRecord, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
   ) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  trialExpired?: boolean;
+  onOpenPlans?: () => void;
 }
 
 const EMPTY_CUSTOMER_FORM = {
@@ -88,6 +91,8 @@ export const CustomersWorkspace: React.FC<CustomersWorkspaceProps> = ({
   onCreate,
   onUpdate,
   onDelete,
+  trialExpired = false,
+  onOpenPlans,
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
@@ -223,14 +228,33 @@ export const CustomersWorkspace: React.FC<CustomersWorkspaceProps> = ({
             </button>
             <button
               type="button"
+              disabled={trialExpired}
               onClick={openCreate}
-              className="h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
             >
-              <Plus className="w-3.5 h-3.5" />
-              Add Customer
+              {trialExpired ? <Lock className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              {trialExpired ? 'Editing Locked' : 'Add Customer'}
             </button>
           </div>
         </div>
+
+        {trialExpired && (
+          <div className="px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 flex flex-wrap items-center justify-between gap-3">
+            <span>
+              <strong>1-Day Trial Expired:</strong> Creating, editing, or deleting customers is
+              locked until you subscribe ($13/mo or $116/yr). Your Export CSV button remains active.
+            </span>
+            {onOpenPlans && (
+              <button
+                type="button"
+                onClick={onOpenPlans}
+                className="h-8 px-3 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-semibold shrink-0"
+              >
+                Subscribe Now
+              </button>
+            )}
+          </div>
+        )}
 
         {feedback && (
           <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between">
@@ -355,17 +379,19 @@ export const CustomersWorkspace: React.FC<CustomersWorkspaceProps> = ({
                       <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
                         <button
                           type="button"
+                          disabled={trialExpired}
                           onClick={() => openEdit(c)}
-                          title="Edit customer"
-                          className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50"
+                          title={trialExpired ? 'Trial expired — subscribe to edit' : 'Edit customer'}
+                          className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 disabled:opacity-40"
                         >
                           <Pencil className="w-3.5 h-3.5 inline" />
                         </button>
                         <button
                           type="button"
+                          disabled={trialExpired}
                           onClick={() => setDeleteTarget(c)}
-                          title="Delete customer"
-                          className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-red-600 hover:bg-red-50"
+                          title={trialExpired ? 'Trial expired — subscribe to delete' : 'Delete customer'}
+                          className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
                         >
                           <Trash2 className="w-3.5 h-3.5 inline" />
                         </button>

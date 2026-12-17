@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   DatabaseBackup,
   FileDown,
   FileJson,
   FileSpreadsheet,
   FolderArchive,
+  Lock,
   Phone,
   RotateCcw,
   ShieldCheck,
@@ -35,6 +37,8 @@ interface ImportWorkspaceProps {
   onSessionExpired: () => void;
   onExportCsv: () => void;
   onExportCustomersCsv: () => void;
+  trialExpired?: boolean;
+  onOpenPlans?: () => void;
 }
 
 interface ParsedStudentRow {
@@ -151,6 +155,8 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
   onSessionExpired,
   onExportCsv,
   onExportCustomersCsv,
+  trialExpired = false,
+  onOpenPlans,
 }) => {
   const [stagedRows, setStagedRows] = useState<ParsedStudentRow[]>([]);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -488,6 +494,33 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
           </div>
         </div>
 
+        {trialExpired && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-red-900">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-semibold">
+                  1-Day Trial Expired — Subscribe to Continue ($13/mo or $116/yr)
+                </div>
+                <p className="mt-0.5 text-red-800">
+                  Bulk imports and workspace restores are paused. Your{' '}
+                  <strong>Download Full Backup (.json)</strong> and <strong>CSV Exports</strong>{' '}
+                  above and below remain unlocked.
+                </p>
+              </div>
+            </div>
+            {onOpenPlans && (
+              <button
+                type="button"
+                onClick={onOpenPlans}
+                className="h-8 px-3.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-semibold shrink-0"
+              >
+                Subscribe ($13/mo or $116/yr)
+              </button>
+            )}
+          </div>
+        )}
+
         {statusMsg && (
           <div
             className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
@@ -598,13 +631,19 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
                   workspace, regenerating valid Teacher Intake links.
                 </p>
               </div>
-              <label className="cursor-pointer w-full h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors">
-                <Upload className="w-3.5 h-3.5" />
-                Restore from Backup (.json)
+              <label
+                className={`w-full h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  trialExpired
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                    : 'cursor-pointer bg-slate-900 hover:bg-slate-800 text-white'
+                }`}
+              >
+                {trialExpired ? <Lock className="w-3.5 h-3.5" /> : <Upload className="w-3.5 h-3.5" />}
+                {trialExpired ? 'Restore Locked (Subscribe to Unlock)' : 'Restore from Backup (.json)'}
                 <input
                   type="file"
                   accept=".json,application/json"
-                  disabled={restoring}
+                  disabled={restoring || trialExpired}
                   onChange={handleBackupFileSelected}
                   className="hidden"
                 />
@@ -749,13 +788,19 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
               </p>
             </div>
             <div className="space-y-2">
-              <label className="cursor-pointer w-full h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
-                <Upload className="w-3.5 h-3.5" />
-                Upload Excel / CSV
+              <label
+                className={`w-full h-9 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  trialExpired
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                    : 'cursor-pointer bg-slate-900 hover:bg-slate-800 text-white'
+                }`}
+              >
+                {trialExpired ? <Lock className="w-3.5 h-3.5" /> : <Upload className="w-3.5 h-3.5" />}
+                {trialExpired ? 'Import Locked (Trial Expired)' : 'Upload Excel / CSV'}
                 <input
                   type="file"
                   accept=".xlsx,.xls,.csv"
-                  disabled={busy}
+                  disabled={busy || trialExpired}
                   onChange={handleSpreadsheetUpload}
                   className="hidden"
                 />
@@ -784,13 +829,19 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
                 embedded portrait photos.
               </p>
             </div>
-            <label className="cursor-pointer w-full h-9 px-3 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
-              <Upload className="w-3.5 h-3.5" />
-              Import Teacher JSON
+            <label
+              className={`w-full h-9 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                trialExpired
+                  ? 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
+                  : 'cursor-pointer border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700'
+              }`}
+            >
+              {trialExpired ? <Lock className="w-3.5 h-3.5" /> : <Upload className="w-3.5 h-3.5" />}
+              {trialExpired ? 'Import Locked' : 'Import Teacher JSON'}
               <input
                 type="file"
                 accept=".json,application/json"
-                disabled={busy}
+                disabled={busy || trialExpired}
                 onChange={handleTeacherJsonUpload}
                 className="hidden"
               />
@@ -811,13 +862,23 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
                 match all portraits in one click.
               </p>
             </div>
-            <label className="cursor-pointer w-full h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
-              <Upload className="w-3.5 h-3.5 text-blue-700" />
-              {busy ? 'Processing ZIP...' : 'Upload Photos ZIP'}
+            <label
+              className={`w-full h-9 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                trialExpired
+                  ? 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
+                  : 'cursor-pointer border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-800'
+              }`}
+            >
+              {trialExpired ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <Upload className="w-3.5 h-3.5 text-blue-700" />
+              )}
+              {trialExpired ? 'Photos ZIP Locked' : busy ? 'Processing ZIP...' : 'Upload Photos ZIP'}
               <input
                 type="file"
                 accept=".zip,application/zip"
-                disabled={busy}
+                disabled={busy || trialExpired}
                 onChange={handlePhotosZipUpload}
                 className="hidden"
               />

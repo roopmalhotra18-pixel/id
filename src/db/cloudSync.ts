@@ -41,6 +41,7 @@ const PG_SCHEMA_STATEMENTS = [
     plan_id TEXT NOT NULL DEFAULT 'free',
     plan_status TEXT NOT NULL DEFAULT 'active',
     plan_expires_at TEXT NOT NULL DEFAULT '',
+    trial_ends_at TEXT NOT NULL DEFAULT '',
     last_backup_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -127,6 +128,21 @@ const PG_SCHEMA_STATEMENTS = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS payment_transactions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plan_id TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'razorpay',
+    razorpay_order_id TEXT NOT NULL UNIQUE,
+    razorpay_payment_id TEXT NOT NULL DEFAULT '',
+    razorpay_signature TEXT NOT NULL DEFAULT '',
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    status TEXT NOT NULL DEFAULT 'created',
+    verified_via TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
 ];
 
 const TABLE_SPECS = [
@@ -145,6 +161,7 @@ const TABLE_SPECS = [
       'plan_id',
       'plan_status',
       'plan_expires_at',
+      'trial_ends_at',
       'last_backup_at',
       'created_at',
       'updated_at',
@@ -251,6 +268,25 @@ const TABLE_SPECS = [
       'updated_at',
     ],
   },
+  {
+    name: 'payment_transactions',
+    pk: 'id',
+    cols: [
+      'id',
+      'user_id',
+      'plan_id',
+      'provider',
+      'razorpay_order_id',
+      'razorpay_payment_id',
+      'razorpay_signature',
+      'amount_cents',
+      'currency',
+      'status',
+      'verified_via',
+      'created_at',
+      'updated_at',
+    ],
+  },
 ] as const;
 
 export async function initCloudSync(sqlite: DatabaseSync): Promise<CloudEngine> {
@@ -272,6 +308,9 @@ export async function initCloudSync(sqlite: DatabaseSync): Promise<CloudEngine> 
     }
     await pgPool.query(
       "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_backup_at TEXT NOT NULL DEFAULT ''"
+    );
+    await pgPool.query(
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_ends_at TEXT NOT NULL DEFAULT ''"
     );
     activeEngine = 'postgres';
     await hydrateLocalFromPostgres(sqlite, pgPool);
@@ -298,6 +337,13 @@ export async function initCloudSync(sqlite: DatabaseSync): Promise<CloudEngine> 
     try {
       await libsqlClient.execute(
         "ALTER TABLE users ADD COLUMN last_backup_at TEXT NOT NULL DEFAULT ''"
+      );
+    } catch {
+      // Column already exists
+    }
+    try {
+      await libsqlClient.execute(
+        "ALTER TABLE users ADD COLUMN trial_ends_at TEXT NOT NULL DEFAULT ''"
       );
     } catch {
       // Column already exists
