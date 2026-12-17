@@ -1,0 +1,31 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+  AWS_LAMBDA_JS_RUNTIME = "nodejs22.x"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["pg", "@libsql/client"]
+
+# Route all /api/* traffic to the Netlify Function (force=true ensures /api/* never returns index.html)
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true
+
+# Support direct Teacher Intake Portal links (/portal/:shareToken)
+[[redirects]]
+  from = "/portal/*"
+  to = "/index.html"
+  status = 200
+
+# SPA client-side routing fallback
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

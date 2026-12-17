@@ -13,8 +13,14 @@ import {
 
 export const SUPPORT_PHONE = '6264514281';
 export const SUPPORT_HOURS = 'Mon–Sat · 9:00 AM – 8:00 PM';
+export const OWNER_NAME = 'Anupreet';
+export const OWNER_EMAIL = 'anupreetkaur618@gmail.com';
 export const TRIAL_DURATION_HOURS = 24;
 export const TRIAL_DURATION_MS = TRIAL_DURATION_HOURS * 60 * 60 * 1000;
+
+export function isAuthorizedOwnerEmail(email: string | null | undefined): boolean {
+  return (email || '').trim().toLowerCase() === OWNER_EMAIL;
+}
 
 export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanId, SubscriptionPlanInfo> = {
   free: {

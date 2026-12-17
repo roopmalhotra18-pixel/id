@@ -8,8 +8,9 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { EditorStudio } from './components/EditorStudio';
 import { StudioAuthGate } from './components/StudioAuthGate';
 import { TeacherPortal } from './components/TeacherPortal';
-import { SUPPORT_PHONE } from './defaults';
+import { isAuthorizedOwnerEmail, SUPPORT_PHONE } from './defaults';
 import { AuthUser, PlatformPublicStatus, PlatformSettings } from './types';
+import { parseApiJson } from './utils/apiClient';
 
 function readPortalTokenFromUrl(): string | null {
   const clean = (raw: string | null | undefined): string | null => {
@@ -39,7 +40,7 @@ export default function App() {
 
   const loadPlatformStatus = useCallback(() => {
     fetch('/api/auth/status')
-      .then((r) => r.json())
+      .then((r) => parseApiJson<PlatformPublicStatus>(r))
       .then((data: PlatformPublicStatus) => setPlatformStatus(data))
       .catch(() =>
         setPlatformStatus({
@@ -106,7 +107,7 @@ export default function App() {
     );
   }
 
-  if (currentUser.role === 'super_admin') {
+  if (currentUser.role === 'super_admin' && isAuthorizedOwnerEmail(currentUser.email)) {
     return (
       <AdminDashboard
         token={authToken}

@@ -21,6 +21,7 @@ import {
   SubscriptionPlanInfo,
   SubscriptionRequestRecord,
 } from '../types';
+import { parseApiJson } from '../utils/apiClient';
 import { startRazorpayPlanCheckout } from '../utils/razorpayCheckout';
 
 interface SubscriptionPlansWorkspaceProps {
@@ -81,7 +82,14 @@ export const SubscriptionPlansWorkspace: React.FC<SubscriptionPlansWorkspaceProp
         return;
       }
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseApiJson<{
+          user?: AuthUser;
+          plans?: SubscriptionPlanInfo[];
+          usage?: { batchesCount: number; customersCount: number };
+          requests?: SubscriptionRequestRecord[];
+          transactions?: PaymentTransactionRecord[];
+          razorpayConfigured?: boolean;
+        }>(res);
         if (data.user) onUserUpdated(data.user);
         if (Array.isArray(data.plans)) setPlans(data.plans);
         if (data.usage) setUsage(data.usage);
@@ -91,6 +99,11 @@ export const SubscriptionPlansWorkspace: React.FC<SubscriptionPlansWorkspaceProp
           setRazorpayConfigured(data.razorpayConfigured);
         }
       }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to load subscription details.',
+      });
     } finally {
       setLoading(false);
     }
@@ -168,7 +181,7 @@ export const SubscriptionPlansWorkspace: React.FC<SubscriptionPlansWorkspaceProp
         onSessionExpired();
         return;
       }
-      const data = await res.json();
+      const data = await parseApiJson<{ user?: AuthUser; message?: string; error?: string }>(res);
       if (!res.ok) throw new Error(data.error || 'Failed to submit upgrade request.');
       if (data.user) onUserUpdated(data.user);
       setFeedback({ type: 'success', text: data.message || 'Upgrade request submitted.' });

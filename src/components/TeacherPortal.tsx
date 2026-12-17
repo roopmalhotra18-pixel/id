@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { LANGUAGE_OPTIONS, SUPPORT_PHONE } from '../defaults';
 import { StudentRecord, SupportedLanguage, TeacherPortalBatchData } from '../types';
+import { parseApiJson } from '../utils/apiClient';
 import { compressImageFile } from '../utils/imageHelper';
 import { SupportModal } from './SupportModal';
 
@@ -370,7 +371,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     setLoadError('');
     try {
       const res = await fetch(`/api/portal/${encodeURIComponent(shareToken)}`);
-      const body = await res.json();
+      const body = await parseApiJson<TeacherPortalBatchData & { error?: string }>(res);
       if (!res.ok) {
         throw new Error(body.error || 'Unable to load school intake form.');
       }
@@ -616,12 +617,12 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form),
       });
-      const body = await res.json();
-      if (!res.ok) {
+      const body = await parseApiJson<{ student?: StudentRecord; error?: string }>(res);
+      if (!res.ok || !body.student) {
         throw new Error(body.error || 'Could not save student details.');
       }
 
-      const saved = body.student as StudentRecord;
+      const saved = body.student;
       setData((prev) => {
         if (!prev) return prev;
         if (editingId) {
@@ -690,7 +691,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
         `/api/portal/${encodeURIComponent(shareToken)}/students/${encodeURIComponent(studentId)}`,
         { method: 'DELETE' }
       );
-      const body = await res.json();
+      const body = await parseApiJson<{ error?: string }>(res);
       if (!res.ok) throw new Error(body.error || 'Failed to delete entry.');
       setData((prev) =>
         prev ? { ...prev, students: prev.students.filter((s) => s.id !== studentId) } : prev

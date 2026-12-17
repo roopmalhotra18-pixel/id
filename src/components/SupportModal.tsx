@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { SUPPORT_HOURS, SUPPORT_PHONE } from '../defaults';
 import { SupportCategory, SupportSource } from '../types';
+import { parseApiJson } from '../utils/apiClient';
 
 interface SupportModalProps {
   source: SupportSource;
@@ -85,7 +86,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
           message,
         }),
       });
-      const body = await res.json();
+      const body = await parseApiJson<{ ticket?: { ticketCode?: string }; error?: string }>(res);
       if (!res.ok) {
         throw new Error(body.error || 'Could not submit support request.');
       }

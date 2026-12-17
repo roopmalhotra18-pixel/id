@@ -7,8 +7,9 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
-import { SUPPORT_PHONE } from '../defaults';
+import { OWNER_EMAIL, OWNER_NAME, SUPPORT_PHONE } from '../defaults';
 import { AuthUser, PlatformPublicStatus } from '../types';
+import { parseApiJson } from '../utils/apiClient';
 import { SupportModal } from './SupportModal';
 
 interface StudioAuthGateProps {
@@ -39,13 +40,22 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
   const switchMode = (next: AuthMode) => {
     setError('');
     setPassword('');
+    if (next === 'admin_login' || next === 'admin_claim') {
+      setEmail(OWNER_EMAIL);
+      setFullName(OWNER_NAME);
+    } else if (isAdminMode) {
+      setEmail('');
+      setFullName('');
+    }
     setMode(next);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const normalizedEmail = email.replace(/\s+/g, '').toLowerCase();
+    const normalizedEmail = isAdminMode
+      ? OWNER_EMAIL
+      : email.replace(/\s+/g, '').toLowerCase();
     setEmail(normalizedEmail);
     setBusy(true);
     try {
@@ -57,10 +67,10 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
         payload = { fullName: fullName.trim(), businessName: businessName.trim(), email: normalizedEmail, password };
       } else if (mode === 'admin_login') {
         endpoint = '/api/admin/login';
-        payload = { email: normalizedEmail, password };
+        payload = { email: OWNER_EMAIL, password };
       } else if (mode === 'admin_claim') {
         endpoint = '/api/admin/claim';
-        payload = { fullName: fullName.trim() || 'Platform Owner', email: normalizedEmail, password };
+        payload = { fullName: OWNER_NAME, email: OWNER_EMAIL, password };
       }
 
       const res = await fetch(endpoint, {
@@ -68,11 +78,11 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const body = await res.json();
-      if (!res.ok) {
+      const body = await parseApiJson<{ token?: string; user?: AuthUser; error?: string }>(res);
+      if (!res.ok || !body.token || !body.user) {
         throw new Error(body.error || 'Authentication failed.');
       }
-      onAuthenticated(body.token, body.user as AuthUser);
+      onAuthenticated(body.token, body.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
@@ -130,12 +140,26 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
             </h1>
             <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
               {isAdminMode
-                ? 'Restricted owner access to manage registered users, global settings, and platform support.'
+                ? `Restricted exclusively to site owner ${OWNER_NAME} (${OWNER_EMAIL}) to manage registered users, plans, and platform support.`
                 : mode === 'signup'
                   ? 'Start with a 1-day (24-hour) free trial of CardCraft Studio ($13/mo or $116/yr thereafter) with private Customers, Batches, and Teacher Intake Portals.'
                   : 'Sign in to access your private ID card studio and customer directory.'}
             </p>
           </div>
+
+          {isAdminMode && (
+            <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-slate-900 text-white text-xs flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-300 font-semibold">
+                  Verified Site Owner Only
+                </div>
+                <div className="font-medium truncate">
+                  {OWNER_NAME} · {OWNER_EMAIL}
+                </div>
+              </div>
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+            </div>
+          )}
 
           {/* Standard User Tabs */}
           {!isAdminMode && (
@@ -188,7 +212,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
           )}
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
-            {(mode === 'signup' || mode === 'admin_claim') && (
+            {mode === 'signup' && (
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Full Name <span className="text-red-600">*</span>
@@ -200,8 +224,22 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
                   maxLength={80}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder={mode === 'admin_claim' ? 'Platform Owner Name' : 'e.g. Ananya Verma'}
+                  placeholder="e.g. Ananya Verma"
                   className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+              </div>
+            )}
+
+            {mode === 'admin_claim' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Authorized Owner Name
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={OWNER_NAME}
+                  className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-slate-50 text-sm font-medium text-slate-700 cursor-not-allowed focus:outline-none"
                 />
               </div>
             )}
@@ -224,17 +262,27 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                {isAdminMode ? 'Admin Email' : 'Email Address'} <span className="text-red-600">*</span>
+                {isAdminMode ? 'Locked Owner Email' : 'Email Address'}{' '}
+                <span className="text-red-600">*</span>
               </label>
               <input
                 type="email"
                 required
+                readOnly={isAdminMode}
                 maxLength={120}
-                autoFocus={mode === 'login' || mode === 'admin_login'}
-                value={email}
-                onChange={(e) => setEmail(e.target.value.replace(/\s+/g, ''))}
+                autoFocus={mode === 'login'}
+                value={isAdminMode ? OWNER_EMAIL : email}
+                onChange={(e) => {
+                  if (!isAdminMode) {
+                    setEmail(e.target.value.replace(/\s+/g, ''));
+                  }
+                }}
                 placeholder="you@company.com"
-                className="w-full h-10 px-3.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                className={`w-full h-10 px-3.5 rounded-lg border border-slate-200 text-sm focus:outline-none ${
+                  isAdminMode
+                    ? 'bg-slate-50 font-medium text-slate-700 cursor-not-allowed'
+                    : 'bg-white text-slate-900 focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600'
+                }`}
               />
             </div>
 

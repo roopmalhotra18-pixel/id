@@ -43,6 +43,7 @@ import {
   TextAlign,
 } from '../types';
 import { compressImageFile, renderCardToPngDataUrl } from '../utils/imageHelper';
+import { parseApiJson } from '../utils/apiClient';
 import { startRazorpayPlanCheckout } from '../utils/razorpayCheckout';
 import { DesignInspector, InspectorTab } from './DesignInspector';
 import { FormattingRibbon } from './FormattingRibbon';
@@ -200,10 +201,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           onSessionExpired();
           return;
         }
+        const body = await parseApiJson<{ batches?: SchoolBatch[]; error?: string }>(res);
         if (!res.ok) {
-          throw new Error('Unable to load school batches.');
+          throw new Error(body.error || 'Unable to load school batches.');
         }
-        const body = await res.json();
         const list: SchoolBatch[] = body.batches || [];
         setDataLoadError('');
         setBatches((prev) => {
@@ -267,10 +268,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
           onSessionExpired();
           return;
         }
+        const data = await parseApiJson<{ customers?: CustomerRecord[]; error?: string }>(res);
         if (!res.ok) {
-          throw new Error('Unable to load customer records.');
+          throw new Error(data.error || 'Unable to load customer records.');
         }
-        const data = await res.json();
         setCustomers(data.customers || []);
       } catch (err) {
         if (!silent) {
@@ -388,7 +389,10 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         onSessionExpired();
         throw new Error('Session expired. Please sign in again.');
       }
-      const data = await res.json().catch(() => ({}));
+      const data = await parseApiJson<{ code?: string; error?: string }>(res).catch(() => ({
+        code: undefined,
+        error: undefined,
+      }));
       if (res.status === 403 && data?.code === 'TRIAL_EXPIRED') {
         handleTrialExpiredResponse();
         throw new Error(data.error || '1-Day Trial Expired — Subscribe to Continue ($13/mo or $116/yr).');
@@ -933,7 +937,9 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         onSessionExpired();
         return;
       }
-      const data = await res.json().catch(() => ({}));
+      const data = await parseApiJson<{ backup?: unknown; lastBackupAt?: string; error?: string }>(
+        res
+      );
       if (!res.ok) {
         throw new Error(data.error || 'Unable to generate backup.');
       }

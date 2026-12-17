@@ -1,10 +1,14 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import { DatabaseSync } from 'node:sqlite';
+import os from 'os';
 import path from 'path';
 import {
   createDefaultTemplate,
   createSeedBatches,
+  isAuthorizedOwnerEmail,
+  OWNER_EMAIL,
+  OWNER_NAME,
   SUPPORT_PHONE,
   TRIAL_DURATION_MS,
 } from '../defaults';
@@ -33,10 +37,16 @@ import {
   UserRole,
   UserStatus,
 } from '../types';
-import { initCloudSync, scheduleCloudSync } from './cloudSync';
+import { flushCloudSync, initCloudSync, scheduleCloudSync } from './cloudSync';
 
 const envDbUrl = (process.env.DATABASE_URL || '').trim();
 const envDataDir = (process.env.DATA_DIR || '').trim();
+const isServerlessRuntime = Boolean(
+  process.env.NETLIFY ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.VERCEL ||
+    process.env.LAMBDA_TASK_ROOT
+);
 const fileDbPath = envDbUrl.startsWith('file:')
   ? path.resolve(envDbUrl.slice(5) || path.resolve(process.cwd(), 'data', 'cardcraft.db'))
   : '';
@@ -44,7 +54,9 @@ const DATA_DIR = fileDbPath
   ? path.dirname(fileDbPath)
   : envDataDir
     ? path.resolve(envDataDir)
-    : path.resolve(process.cwd(), 'data');
+    : isServerlessRuntime
+      ? path.resolve(os.tmpdir(), 'cardcraft-data')
+      : path.resolve(process.cwd(), 'data');
 const DB_FILE = fileDbPath || path.resolve(DATA_DIR, 'cardcraft.db');
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -55,8 +67,17 @@ export const sqlite = new DatabaseSync(DB_FILE);
 sqlite.exec('PRAGMA journal_mode = WAL;');
 sqlite.exec('PRAGMA foreign_keys = ON;');
 
+let initPersistencePromise: Promise<void> | null = null;
+
 export async function initDatabasePersistence(): Promise<void> {
-  await initCloudSync(sqlite);
+  if (!initPersistencePromise) {
+    initPersistencePromise = initCloudSync(sqlite).then(() => undefined);
+  }
+  await initPersistencePromise;
+}
+
+export async function flushDatabasePersistence(): Promise<void> {
+  await flushCloudSync();
 }
 
 sqlite.exec(`
@@ -229,6 +250,11 @@ function initDefaultSettings(): void {
 }
 initDefaultSettings();
 
+// Enforce strict site-owner lock: strip super_admin role from any non-owner account
+sqlite
+  .prepare("UPDATE users SET role = 'user', updated_at = ? WHERE role = 'super_admin' AND LOWER(email) != ?")
+  .run(new Date().toISOString(), OWNER_EMAIL);
+
 export function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }
@@ -251,7 +277,9 @@ function normalizePlanStatus(raw: unknown): SubscriptionStatus {
 }
 
 function mapUserRow(row: Record<string, unknown>): AuthUser {
-  const role: UserRole = row.role === 'super_admin' ? 'super_admin' : 'user';
+  const email = String(row.email || '');
+  const role: UserRole =
+    row.role === 'super_admin' && isAuthorizedOwnerEmail(email) ? 'super_admin' : 'user';
   const planId = normalizePlanId(row.plan_id);
   const createdAt = String(row.created_at);
   const createdMs = Date.parse(createdAt) || Date.now();
@@ -292,6 +320,26 @@ function mapUserRow(row: Record<string, unknown>): AuthUser {
   };
 }
 
+export function getOrCreatePersistentSessionSecret(): string {
+  const fromEnv = (process.env.SESSION_SECRET || '').trim();
+  if (fromEnv) return fromEnv;
+  const existing = sqlite
+    .prepare("SELECT value FROM platform_settings WHERE key = 'internalSessionSecret' LIMIT 1")
+    .get() as { value: string } | undefined;
+  if (existing?.value) {
+    return existing.value;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  sqlite
+    .prepare('INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)')
+    .run('internalSessionSecret', generated);
+  scheduleCloudSync();
+  const saved = sqlite
+    .prepare("SELECT value FROM platform_settings WHERE key = 'internalSessionSecret' LIMIT 1")
+    .get() as { value: string } | undefined;
+  return saved?.value || generated;
+}
+
 export function getPlatformSettings(): PlatformSettings {
   const rows = sqlite
     .prepare('SELECT key, value FROM platform_settings')
@@ -325,8 +373,8 @@ export function hasSuperAdminAccount(): boolean {
   const envPass = (process.env.SUPER_ADMIN_PASSCODE || '').trim();
   if (envPass.length > 0) return true;
   const row = sqlite
-    .prepare("SELECT id FROM users WHERE role = 'super_admin' LIMIT 1")
-    .get() as { id: string } | undefined;
+    .prepare("SELECT id FROM users WHERE role = 'super_admin' AND LOWER(email) = ? LIMIT 1")
+    .get(OWNER_EMAIL) as { id: string } | undefined;
   return Boolean(row);
 }
 
@@ -437,22 +485,26 @@ export function createUserAccount(input: {
 }
 
 export function ensureEnvSuperAdmin(email: string, password: string): AuthUser {
-  const existing = getUserByEmail(email);
+  if (!isAuthorizedOwnerEmail(email)) {
+    throw new Error(`Owner Admin Console access is restricted exclusively to ${OWNER_EMAIL}.`);
+  }
+  const normalizedOwnerEmail = OWNER_EMAIL;
+  const existing = getUserByEmail(normalizedOwnerEmail);
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = hashPassword(password, salt);
   const now = new Date().toISOString();
   if (existing) {
     sqlite
       .prepare(
-        "UPDATE users SET role = 'super_admin', status = 'active', password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?"
+        "UPDATE users SET role = 'super_admin', full_name = ?, status = 'active', password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?"
       )
-      .run(salt, hash, now, existing.id);
+      .run(OWNER_NAME, salt, hash, now, existing.id);
     scheduleCloudSync();
     return getUserById(existing.id)!;
   }
   return createUserAccount({
-    email,
-    fullName: 'Platform Owner',
+    email: normalizedOwnerEmail,
+    fullName: OWNER_NAME,
     businessName: 'CardCraft Platform Admin',
     password,
     role: 'super_admin',

@@ -497,11 +497,23 @@ async function pushLocalToLibsql(sqlite: DatabaseSync, client: LibsqlClient): Pr
   }
 }
 
+let activeDrainPromise: Promise<void> | null = null;
+
 export function scheduleCloudSync(): void {
   if (activeEngine === 'sqlite' || !localDbRef) return;
   syncPending = true;
   if (!syncRunning) {
-    void drainCloudSync();
+    activeDrainPromise = drainCloudSync();
+  }
+}
+
+export async function flushCloudSync(): Promise<void> {
+  if (activeEngine === 'sqlite' || !localDbRef) return;
+  if (activeDrainPromise) {
+    await activeDrainPromise;
+  } else if (syncPending) {
+    activeDrainPromise = drainCloudSync();
+    await activeDrainPromise;
   }
 }
 
@@ -521,5 +533,7 @@ async function drainCloudSync(): Promise<void> {
     console.error('Cloud database sync error:', err instanceof Error ? err.message : String(err));
   } finally {
     syncRunning = false;
+    activeDrainPromise = null;
   }
 }
+

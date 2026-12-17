@@ -15,7 +15,7 @@ import {
   UserX,
   X,
 } from 'lucide-react';
-import { getSubscriptionAccessState, SUBSCRIPTION_PLANS } from '../defaults';
+import { getSubscriptionAccessState, OWNER_NAME, SUBSCRIPTION_PLANS } from '../defaults';
 import {
   AdminUserSummary,
   AuthUser,
@@ -25,6 +25,7 @@ import {
   SupportTicket,
   SupportTicketStatus,
 } from '../types';
+import { parseApiJson } from '../utils/apiClient';
 import { SupportDeskWorkspace } from './SupportDeskWorkspace';
 
 interface AdminDashboardProps {
@@ -80,11 +81,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onSessionExpired();
         return;
       }
+      const data = await parseApiJson<{
+        users?: AdminUserSummary[];
+        subscriptionRequests?: SubscriptionRequestRecord[];
+        settings?: PlatformSettings;
+        tickets?: SupportTicket[];
+        error?: string;
+      }>(res);
       if (!res.ok) {
-        const b = await res.json().catch(() => ({}));
-        throw new Error(b.error || 'Failed to load admin console.');
+        throw new Error(data.error || 'Failed to load admin console.');
       }
-      const data = await res.json();
       setUsers(data.users || []);
       setSubscriptionRequests(data.subscriptionRequests || []);
       if (data.settings) {
@@ -145,7 +151,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onSessionExpired();
         return;
       }
-      const data = await res.json();
+      const data = await parseApiJson<{ user?: AuthUser; error?: string }>(res);
       if (!res.ok) throw new Error(data.error || 'Failed to update plan.');
       setUsers((prev) =>
         prev.map((row) => (row.id === u.id ? { ...row, ...(data.user || { planId }) } : row))
@@ -177,16 +183,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onSessionExpired();
         return;
       }
-      const data = await res.json();
+      const data = await parseApiJson<{
+        request?: SubscriptionRequestRecord;
+        user?: AuthUser;
+        error?: string;
+      }>(res);
       if (!res.ok) throw new Error(data.error || 'Failed to update request.');
       if (data.request) {
+        const resolvedReq = data.request;
         setSubscriptionRequests((prev) =>
-          prev.map((r) => (r.id === data.request.id ? data.request : r))
+          prev.map((r) => (r.id === resolvedReq.id ? resolvedReq : r))
         );
       }
       if (data.user) {
+        const resolvedUser = data.user;
         setUsers((prev) =>
-          prev.map((row) => (row.id === data.user.id ? { ...row, ...data.user } : row))
+          prev.map((row) => (row.id === resolvedUser.id ? { ...row, ...resolvedUser } : row))
         );
       }
       setFeedback(
@@ -216,7 +228,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onSessionExpired();
         return;
       }
-      const data = await res.json();
+      const data = await parseApiJson<{ error?: string }>(res);
       if (!res.ok) throw new Error(data.error || 'Failed to update user.');
       setUsers((prev) =>
         prev.map((row) => (row.id === u.id ? { ...row, status: nextStatus } : row))
@@ -245,7 +257,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return;
       }
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = await parseApiJson<{ error?: string }>(res).catch(() => ({ error: '' }));
         throw new Error(data.error || 'Failed to delete user.');
       }
       setUsers((prev) => prev.filter((row) => row.id !== deleteTarget.id));
@@ -272,8 +284,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onSessionExpired();
         return;
       }
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to update settings.');
+      const data = await parseApiJson<{ settings?: PlatformSettings; error?: string }>(res);
+      if (!res.ok || !data.settings) throw new Error(data.error || 'Failed to update settings.');
       setSettings(data.settings);
       onSettingsUpdated(data.settings);
       setFeedback('Platform settings saved successfully.');
@@ -330,7 +342,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
           <span className="hidden sm:inline text-xs text-slate-400">·</span>
           <span className="hidden sm:inline text-xs text-slate-600 truncate">
-            {adminUser.email}
+            {adminUser.fullName || OWNER_NAME} · {adminUser.email}
           </span>
         </div>
 

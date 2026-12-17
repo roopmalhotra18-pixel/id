@@ -1,4 +1,5 @@
 import { AuthUser, RazorpayOrderPayload } from '../types';
+import { parseApiJson } from './apiClient';
 
 export interface RazorpaySuccessResponse {
   razorpay_payment_id: string;
@@ -129,10 +130,10 @@ export async function startRazorpayPlanCheckout(params: {
     return { outcome: 'session_expired', message: 'Session expired. Please sign in again.' };
   }
 
-  const orderData = (await createRes.json().catch(() => ({}))) as Partial<RazorpayOrderPayload> & {
-    error?: string;
-    code?: string;
-  };
+  type OrderResponse = Partial<RazorpayOrderPayload> & { error?: string; code?: string };
+  const orderData: OrderResponse = await parseApiJson<OrderResponse>(createRes).catch((err) => ({
+    error: err instanceof Error ? err.message : 'Unable to start Razorpay checkout order.',
+  }));
 
   if (createRes.status === 503 && orderData.code === 'RAZORPAY_NOT_CONFIGURED') {
     return {
@@ -219,12 +220,20 @@ export async function startRazorpayPlanCheckout(params: {
             return;
           }
 
-          const verifyBody = (await verifyRes.json().catch(() => ({}))) as {
+          type VerifyResponse = {
             ok?: boolean;
             user?: AuthUser;
             message?: string;
             error?: string;
           };
+          const verifyBody: VerifyResponse = await parseApiJson<VerifyResponse>(verifyRes).catch(
+            (err) => ({
+              error:
+                err instanceof Error
+                  ? err.message
+                  : 'Payment signature verification failed. Please contact support (6264514281).',
+            })
+          );
 
           if (!verifyRes.ok || !verifyBody.ok || !verifyBody.user) {
             finish({

@@ -22,6 +22,7 @@ import {
   SchoolBatch,
   UserBackupPayload,
 } from '../types';
+import { parseApiJson } from '../utils/apiClient';
 
 interface ImportWorkspaceProps {
   batch: SchoolBatch;
@@ -265,9 +266,14 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
         onSessionExpired();
         return;
       }
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || 'Bulk import failed.');
-      onBatchUpdated(body.batch as SchoolBatch);
+      const body = await parseApiJson<{
+        batch?: SchoolBatch;
+        added?: number;
+        updated?: number;
+        error?: string;
+      }>(res);
+      if (!res.ok || !body.batch) throw new Error(body.error || 'Bulk import failed.');
+      onBatchUpdated(body.batch);
       setStagedRows([]);
       setStatusMsg({
         type: 'success',
@@ -319,9 +325,9 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
         onSessionExpired();
         return;
       }
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || 'Failed to match photos.');
-      onBatchUpdated(body.batch as SchoolBatch);
+      const body = await parseApiJson<{ batch?: SchoolBatch; matched?: number; error?: string }>(res);
+      if (!res.ok || !body.batch) throw new Error(body.error || 'Failed to match photos.');
+      onBatchUpdated(body.batch);
       setStatusMsg({
         type: 'success',
         text: `Matched and attached ${body.matched} portrait photos out of ${entries.length} images.`,
@@ -417,7 +423,7 @@ export const ImportWorkspace: React.FC<ImportWorkspaceProps> = ({
         onSessionExpired();
         return;
       }
-      const data = await res.json().catch(() => ({}));
+      const data = await parseApiJson<Partial<RestoreBackupSummary> & { error?: string }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Backup restore failed.');
       }
