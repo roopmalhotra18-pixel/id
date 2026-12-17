@@ -37,26 +37,41 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [platformStatus, setPlatformStatus] = useState<PlatformPublicStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   const loadPlatformStatus = useCallback(() => {
-    fetch('/api/auth/status')
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 6000);
+    setStatusError(null);
+    fetch('/api/auth/status', { signal: controller.signal })
       .then(async (r) => {
         const data = await parseApiJson<PlatformPublicStatus & { error?: string }>(r);
         if (!r.ok || typeof data?.allowPublicSignup !== 'boolean') {
-          throw new Error(data?.error || 'Failed to load platform status');
+          throw new Error(data?.error || 'Unable to verify server status.');
         }
+        setStatusError(null);
         setPlatformStatus(data);
       })
-      .catch(() =>
-        setPlatformStatus({
-          allowPublicSignup: true,
-          hasSuperAdmin: false,
-          hasEnvSuperAdmin: false,
-          hasUsers: true,
-          supportPhone: SUPPORT_PHONE,
-          platformNotice: '',
-        })
-      );
+      .catch(() => {
+        setStatusError(
+          'Server status check timed out or failed. You can still sign up or sign in below.'
+        );
+        setPlatformStatus((prev) =>
+          prev
+            ? { ...prev, allowPublicSignup: true }
+            : {
+                allowPublicSignup: true,
+                hasSuperAdmin: false,
+                hasEnvSuperAdmin: false,
+                hasUsers: false,
+                supportPhone: SUPPORT_PHONE,
+                platformNotice: '',
+              }
+        );
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+      });
   }, []);
 
   useEffect(() => {
@@ -105,6 +120,8 @@ export default function App() {
     return (
       <StudioAuthGate
         status={platformStatus}
+        statusError={statusError}
+        onRetryStatus={loadPlatformStatus}
         onAuthenticated={(token, user) => {
           setAuthToken(token);
           setCurrentUser(user);

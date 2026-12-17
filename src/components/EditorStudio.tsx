@@ -2206,6 +2206,9 @@ export const EditorStudio: React.FC<EditorStudioProps> = ({
         <SupportModal
           source="studio"
           schoolName={activeBatch?.schoolName || studioName}
+          studioName={user.businessName || studioName}
+          defaultName={user.fullName}
+          defaultEmail={user.email}
           authToken={token}
           supportPhone={supportPhone}
           onClose={() => setSupportModalOpen(false)}

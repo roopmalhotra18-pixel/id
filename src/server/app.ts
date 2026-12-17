@@ -7,6 +7,7 @@ import {
   OWNER_EMAIL,
   OWNER_NAME,
   SUBSCRIPTION_PLANS,
+  SUPPORT_PHONE,
 } from '../defaults';
 import {
   adminDb,
@@ -1746,7 +1747,7 @@ export async function createApiApp(): Promise<express.Express> {
     res.json({ ok: true });
   });
 
-  // --- G. CUSTOMER SUPPORT TICKETS (User-Scoped + Public Submission) ---
+  // --- G. CUSTOMER SUPPORT TICKETS (User-Scoped + Public Submission + Google Sheets) ---
   const VALID_CATEGORIES = new Set<SupportCategory>([
     'portal_help',
     'card_design',
@@ -1755,61 +1756,166 @@ export async function createApiApp(): Promise<express.Express> {
     'billing_account',
     'other',
   ]);
+  const CATEGORY_LABELS: Record<SupportCategory, string> = {
+    portal_help: 'Teacher Form & Photo Help',
+    card_design: 'ID Card Layout & Design',
+    bulk_import: 'Excel / ZIP Bulk Import',
+    print_export: '300-DPI Print / PDF Export',
+    billing_account: 'Account, Sign Up & Subscription ($13/$116)',
+    other: 'General / Other Issue',
+  };
   const VALID_STATUSES = new Set<SupportTicketStatus>(['open', 'in_progress', 'resolved']);
   const VALID_SOURCES = new Set<SupportSource>(['studio', 'teacher_portal', 'login_gate']);
 
-  app.post('/api/support/tickets', (req: AuthenticatedRequest, res) => {
-    const requesterName = cleanStr(req.body?.requesterName, 80);
-    const phoneOrEmail = cleanStr(req.body?.phoneOrEmail, 80);
-    const subject = cleanStr(req.body?.subject, 120);
-    const message = cleanStr(req.body?.message, 1200);
-    const rawCategory = cleanStr(req.body?.category, 40) as SupportCategory;
-    const rawSource = cleanStr(req.body?.source, 40) as SupportSource;
-    const shareToken = cleanStr(req.body?.shareToken, 64);
+  function getSafeSupportSheetWebhookUrl(): string | null {
+    const raw = (process.env.SUPPORT_SHEET_WEBHOOK_URL || '').trim();
+    if (!raw) return null;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:') return null;
+      const host = parsed.hostname.toLowerCase();
+      const allowedHost =
+        host === 'script.google.com' || host === 'script.googleusercontent.com';
+      if (!allowedHost) return null;
+      if (!parsed.pathname.startsWith('/macros/')) return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
 
-    if (requesterName.length < 2) {
+  async function forwardSupportTicketToGoogleSheet(payload: {
+    timestamp: string;
+    ticketId: string;
+    name: string;
+    email: string;
+    studioName: string;
+    phone: string;
+    category: string;
+    message: string;
+    pageUrl: string;
+    status: string;
+  }): Promise<boolean> {
+    const webhookUrl = getSafeSupportSheetWebhookUrl();
+    if (!webhookUrl) return false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        console.warn(`Support sheet webhook returned HTTP ${resp.status}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn(
+        'Support sheet webhook unreachable:',
+        err instanceof Error ? err.message : 'unknown error'
+      );
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function handleCreateSupportTicket(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const name = cleanStr(body.name ?? body.requesterName, 80);
+    const emailRaw = cleanEmail(body.email);
+    const phoneRaw = cleanStr(body.phone, 40);
+    const legacyPhoneOrEmail = cleanStr(body.phoneOrEmail, 80);
+    const message = cleanStr(body.message, 1200);
+    const rawCategory = cleanStr(body.category, 40) as SupportCategory;
+    const rawSource = cleanStr(body.source, 40) as SupportSource;
+    const shareToken = cleanStr(body.shareToken, 64);
+    const pageUrl = cleanStr(body.pageUrl, 240);
+
+    if (name.length < 2) {
       res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
       return;
     }
-    if (phoneOrEmail.length < 5) {
-      res.status(400).json({ error: 'Please enter a valid phone number or email address.' });
+
+    if (emailRaw && !isValidEmail(emailRaw)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
       return;
     }
-    if (subject.length < 3 || message.length < 5) {
-      res.status(400).json({ error: 'Please provide a brief subject and description.' });
+
+    const combinedContact = [emailRaw, phoneRaw].filter(Boolean).join(' · ') || legacyPhoneOrEmail;
+    if (combinedContact.length < 5) {
+      res.status(400).json({
+        error: 'Please enter your email address and phone/WhatsApp number.',
+      });
+      return;
+    }
+    if (message.length < 5) {
+      res.status(400).json({ error: 'Please describe your issue (at least 5 characters).' });
       return;
     }
 
     const category: SupportCategory = VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'other';
+    const categoryLabel = CATEGORY_LABELS[category];
     const source: SupportSource = VALID_SOURCES.has(rawSource) ? rawSource : 'studio';
+    const subject =
+      cleanStr(body.subject, 120) ||
+      `${categoryLabel}: ${message.replace(/\s+/g, ' ').slice(0, 64)}`;
 
     let userId: string | null = null;
-    let schoolName = cleanStr(req.body?.schoolName, 100) || 'General Inquiry';
+    let studioName = cleanStr(body.studioName ?? body.schoolName, 100) || 'General Inquiry';
+    let resolvedEmail = emailRaw;
 
     const verified = verifyBearerToken(extractBearer(req));
     if (verified) {
       userId = verified.user.id;
+      if (!resolvedEmail) resolvedEmail = verified.user.email;
+      if (studioName === 'General Inquiry' && verified.user.businessName) {
+        studioName = verified.user.businessName;
+      }
     } else if (source === 'teacher_portal' && isValidShareToken(shareToken)) {
       const owner = findBatchOwnerByShareToken(shareToken);
       if (owner) {
         userId = owner.userId;
         const b = forTenant(owner.userId).getBatch(owner.batchId);
-        if (b) schoolName = b.schoolName;
+        if (b) studioName = b.schoolName;
       }
     }
 
     const ticket = createSupportTicketRecord({
       userId,
       source,
-      schoolName,
-      requesterName,
-      phoneOrEmail,
+      schoolName: studioName,
+      requesterName: name,
+      phoneOrEmail: combinedContact.slice(0, 80),
       category,
       subject,
       message,
     });
 
+    const sheetSynced = await forwardSupportTicketToGoogleSheet({
+      timestamp: ticket.createdAt,
+      ticketId: ticket.ticketCode,
+      name,
+      email: resolvedEmail || legacyPhoneOrEmail,
+      studioName,
+      phone: phoneRaw || legacyPhoneOrEmail,
+      category: categoryLabel,
+      message,
+      pageUrl,
+      status: ticket.status,
+    });
+
+    const supportPhone = getPlatformSettings().supportPhone || SUPPORT_PHONE;
     res.status(201).json({
+      ok: true,
+      ticketId: ticket.ticketCode,
+      sheetSynced,
+      supportPhone,
+      confirmation: `Support request received (Ticket ${ticket.ticketCode}). For urgent help, call ${supportPhone}.`,
       ticket: {
         id: ticket.id,
         ticketCode: ticket.ticketCode,
@@ -1817,7 +1923,10 @@ export async function createApiApp(): Promise<express.Express> {
         createdAt: ticket.createdAt,
       },
     });
-  });
+  }
+
+  app.post('/api/support/ticket', handleCreateSupportTicket);
+  app.post('/api/support/tickets', handleCreateSupportTicket);
 
   app.get('/api/studio/support/tickets', requireUserAuth, (req: AuthenticatedRequest, res) => {
     const tenant = forTenant(req.auth!.user.id);

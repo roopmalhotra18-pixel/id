@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Headphones,
   Info,
   Lock,
+  RefreshCw,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
@@ -14,6 +16,8 @@ import { SupportModal } from './SupportModal';
 
 interface StudioAuthGateProps {
   status: PlatformPublicStatus;
+  statusError?: string | null;
+  onRetryStatus?: () => void;
   onAuthenticated: (token: string, user: AuthUser) => void;
 }
 
@@ -21,6 +25,8 @@ type AuthMode = 'login' | 'signup' | 'admin_login' | 'admin_claim';
 
 export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
   status,
+  statusError,
+  onRetryStatus,
   onAuthenticated,
 }) => {
   const [mode, setMode] = useState<AuthMode>(() =>
@@ -36,6 +42,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
 
   const supportPhone = status.supportPhone || SUPPORT_PHONE;
   const isAdminMode = mode === 'admin_login' || mode === 'admin_claim';
+  const signupEnabled = statusError ? true : status.allowPublicSignup !== false;
 
   const switchMode = (next: AuthMode) => {
     setError('');
@@ -104,6 +111,25 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-6">
       <div className="w-full max-w-md space-y-4">
+        {statusError && (
+          <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span className="leading-relaxed">{statusError}</span>
+            </div>
+            {onRetryStatus && (
+              <button
+                type="button"
+                onClick={onRetryStatus}
+                className="h-7 px-2.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold inline-flex items-center gap-1 shrink-0 hover:bg-amber-100"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
         {status.platformNotice && (
           <div className="px-4 py-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2.5">
             <Info className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
@@ -195,7 +221,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
               </button>
               <button
                 type="button"
-                disabled={!status.allowPublicSignup}
+                disabled={!signupEnabled}
                 onClick={() => switchMode('signup')}
                 className={`h-8 rounded-lg text-xs font-semibold transition-colors disabled:opacity-45 ${
                   mode === 'signup'
@@ -203,7 +229,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {status.allowPublicSignup ? 'Create Account' : 'Signup Closed'}
+                {signupEnabled ? 'Create Account' : 'Signup Closed'}
               </button>
             </div>
           )}
@@ -226,7 +252,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
                   Open Owner Admin Console &rarr;
                 </button>
               )}
-              {mode === 'login' && !isAuthorizedOwnerEmail(email) && status.allowPublicSignup && (
+              {mode === 'login' && !isAuthorizedOwnerEmail(email) && signupEnabled && (
                 <button
                   type="button"
                   onClick={() => switchMode('signup')}

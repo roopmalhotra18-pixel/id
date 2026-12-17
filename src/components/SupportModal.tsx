@@ -16,6 +16,9 @@ import { parseApiJson } from '../utils/apiClient';
 interface SupportModalProps {
   source: SupportSource;
   schoolName?: string;
+  studioName?: string;
+  defaultName?: string;
+  defaultEmail?: string;
   shareToken?: string;
   authToken?: string;
   supportPhone?: string;
@@ -24,34 +27,43 @@ interface SupportModalProps {
 }
 
 const CATEGORY_OPTIONS: { value: SupportCategory; label: string }[] = [
+  { value: 'billing_account', label: 'Account, Sign Up & Plans ($13/$116)' },
   { value: 'portal_help', label: 'Teacher Form & Photo Help' },
   { value: 'card_design', label: 'ID Card Layout & Copyright' },
   { value: 'bulk_import', label: 'Excel / ZIP Bulk Import' },
   { value: 'print_export', label: '300-DPI PNG / PDF Print Export' },
-  { value: 'billing_account', label: 'Studio License & Account' },
   { value: 'other', label: 'General Question' },
 ];
 
 export const SupportModal: React.FC<SupportModalProps> = ({
   source,
   schoolName = 'General Inquiry',
+  studioName,
+  defaultName = '',
+  defaultEmail = '',
   shareToken,
   authToken,
   supportPhone = SUPPORT_PHONE,
   onClose,
   onTicketCreated,
 }) => {
-  const [requesterName, setRequesterName] = useState('');
-  const [phoneOrEmail, setPhoneOrEmail] = useState('');
+  const [name, setName] = useState(defaultName);
+  const [email, setEmail] = useState(defaultEmail);
+  const [phone, setPhone] = useState('');
   const [category, setCategory] = useState<SupportCategory>(
-    source === 'teacher_portal' ? 'portal_help' : 'card_design'
+    source === 'teacher_portal'
+      ? 'portal_help'
+      : source === 'login_gate'
+        ? 'billing_account'
+        : 'card_design'
   );
-  const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdCode, setCreatedCode] = useState<string | null>(null);
   const [copiedPhone, setCopiedPhone] = useState(false);
+
+  const resolvedStudioName = (studioName || schoolName || 'General Inquiry').trim();
 
   const handleCopyPhone = async () => {
     try {
@@ -66,36 +78,68 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    const cleanName = name.trim();
+    const cleanEmail = email.replace(/\s+/g, '').toLowerCase();
+    const cleanPhone = phone.trim();
+    const cleanMessage = message.trim();
+
+    if (cleanName.length < 2) {
+      setError('Please enter your name (at least 2 characters).');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (cleanPhone.replace(/\D/g, '').length < 7) {
+      setError('Please enter a valid phone or WhatsApp number.');
+      return;
+    }
+    if (cleanMessage.length < 5) {
+      setError('Please describe your question or issue (at least 5 characters).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (authToken) {
         headers.Authorization = `Bearer ${authToken}`;
       }
-      const res = await fetch('/api/support/tickets', {
+      const res = await fetch('/api/support/ticket', {
         method: 'POST',
         headers,
         body: JSON.stringify({
           source,
-          schoolName,
+          schoolName: resolvedStudioName,
+          studioName: resolvedStudioName,
           shareToken,
-          requesterName,
-          phoneOrEmail,
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
           category,
-          subject,
-          message,
+          message: cleanMessage,
+          pageUrl: `${window.location.pathname}${window.location.search}`.slice(0, 240),
         }),
       });
-      const body = await parseApiJson<{ ticket?: { ticketCode?: string }; error?: string }>(res);
+      const body = await parseApiJson<{
+        ticketId?: string;
+        ticket?: { ticketCode?: string };
+        error?: string;
+      }>(res);
       if (!res.ok) {
         throw new Error(body.error || 'Could not submit support request.');
       }
-      setCreatedCode(body.ticket?.ticketCode || 'SUP-OK');
-      setSubject('');
+      setCreatedCode(body.ticketId || body.ticket?.ticketCode || 'SUP-OK');
       setMessage('');
       onTicketCreated?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send support ticket.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Unable to send support ticket right now. Please call ${supportPhone}.`
+      );
     } finally {
       setSubmitting(false);
     }
@@ -136,7 +180,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 Customer Support Desk
               </h2>
               <p className="text-xs text-slate-500">
-                Direct helpline · Submit a support ticket · {SUPPORT_HOURS}
+                24/7 Helpline · Instant Support Ticket · {SUPPORT_HOURS}
               </p>
             </div>
           </div>
@@ -151,17 +195,20 @@ export const SupportModal: React.FC<SupportModalProps> = ({
         </div>
 
         <div className="p-6 overflow-y-auto space-y-6">
-          {/* Direct Helpline Strip */}
+          {/* Direct 24/7 Helpline Strip */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                Support Helpline Number
+                24/7 Support Helpline
               </div>
-              <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+              <a
+                href={`tel:${supportPhone}`}
+                className="text-xl font-bold font-mono tabular-nums text-slate-900 hover:text-blue-700 mt-0.5 inline-block"
+              >
                 {supportPhone}
-              </div>
+              </a>
               <div className="text-xs text-slate-500 mt-0.5">
-                Call or message for urgent ID card printing, portal setup, or account help
+                Tap to call or WhatsApp for urgent ID card printing, portal, or account help
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -206,12 +253,16 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             <div className="p-5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
               <div className="flex items-center gap-2 text-emerald-800 font-semibold text-sm">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                Support Ticket Logged ({createdCode})
+                Support Request Submitted — Ticket {createdCode}
               </div>
               <p className="text-xs text-emerald-800 leading-relaxed">
-                Your request has been saved to the studio support queue. For immediate assistance,
-                you can also call or WhatsApp <span className="font-mono font-semibold">{supportPhone}</span>{' '}
-                and mention reference <span className="font-mono font-semibold">{createdCode}</span>.
+                Your support request has been saved under Ticket ID{' '}
+                <span className="font-mono font-semibold">{createdCode}</span>. For immediate
+                assistance, call or WhatsApp{' '}
+                <a href={`tel:${supportPhone}`} className="font-mono font-semibold underline">
+                  {supportPhone}
+                </a>{' '}
+                and share your Ticket ID.
               </p>
               <div className="pt-2">
                 <button
@@ -224,14 +275,14 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-3.5">
+            <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-900 font-display">
                   Send a Support Request
                 </h3>
-                {schoolName && (
+                {resolvedStudioName && (
                   <span className="text-xs text-slate-500 truncate max-w-[220px]">
-                    {schoolName}
+                    {resolvedStudioName}
                   </span>
                 )}
               </div>
@@ -245,29 +296,29 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Your Name <span className="text-red-600">*</span>
+                    Name <span className="text-red-600">*</span>
                   </label>
                   <input
                     type="text"
                     required
                     maxLength={80}
                     placeholder="e.g. Priya Sharma"
-                    value={requesterName}
-                    onChange={(e) => setRequesterName(e.target.value)}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-600"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Phone or Email <span className="text-red-600">*</span>
+                    Email <span className="text-red-600">*</span>
                   </label>
                   <input
-                    type="text"
+                    type="email"
                     required
-                    maxLength={80}
-                    placeholder="Your mobile number or email"
-                    value={phoneOrEmail}
-                    onChange={(e) => setPhoneOrEmail(e.target.value)}
+                    maxLength={120}
+                    placeholder="you@studio.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -275,7 +326,23 @@ export const SupportModal: React.FC<SupportModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Topic</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Phone / WhatsApp <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    maxLength={40}
+                    placeholder="e.g. 9876543210"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Issue Type <span className="text-red-600">*</span>
+                  </label>
                   <select
                     value={category}
                     onChange={(e) => setCategory(e.target.value as SupportCategory)}
@@ -288,25 +355,11 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Subject <span className="text-red-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={120}
-                    placeholder="Brief summary of the issue"
-                    value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-600"
-                  />
-                </div>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Details <span className="text-red-600">*</span>
+                  Message <span className="text-red-600">*</span>
                 </label>
                 <textarea
                   rows={3}
