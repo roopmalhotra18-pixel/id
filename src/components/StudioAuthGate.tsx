@@ -17,6 +17,7 @@ import { SupportModal } from './SupportModal';
 interface StudioAuthGateProps {
   status: PlatformPublicStatus;
   statusError?: string | null;
+  sessionNotice?: string | null;
   onRetryStatus?: () => void;
   onAuthenticated: (token: string, user: AuthUser) => void;
 }
@@ -26,6 +27,7 @@ type AuthMode = 'login' | 'signup' | 'admin_login' | 'admin_claim';
 export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
   status,
   statusError,
+  sessionNotice,
   onRetryStatus,
   onAuthenticated,
 }) => {
@@ -63,7 +65,48 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
     const normalizedEmail = isAdminMode
       ? OWNER_EMAIL
       : email.replace(/\s+/g, '').toLowerCase();
+    const trimmedName = fullName.trim();
+    const trimmedBusiness = businessName.trim();
     setEmail(normalizedEmail);
+
+    if (mode === 'signup') {
+      if (trimmedName.length < 2) {
+        setError('Please enter your Full Name (at least 2 characters).');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        setError('Please enter a valid Email Address.');
+        return;
+      }
+      if (isAuthorizedOwnerEmail(normalizedEmail)) {
+        setError(
+          'This email is reserved for the site owner. Use the Owner Admin Console to claim or sign in.'
+        );
+        return;
+      }
+      if (password.length < 8 || password.length > 72) {
+        setError('Password must be at least 8 characters long.');
+        return;
+      }
+    } else if (mode === 'login') {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        setError('Please enter a valid Email Address.');
+        return;
+      }
+      if (!password) {
+        setError('Please enter your password.');
+        return;
+      }
+    } else if (mode === 'admin_claim') {
+      if (password.length < 8 || password.length > 72) {
+        setError('Owner password must be between 8 and 72 characters.');
+        return;
+      }
+    } else if (mode === 'admin_login' && !password) {
+      setError('Please enter your owner password or passcode.');
+      return;
+    }
+
     setBusy(true);
     try {
       let endpoint = '/api/auth/login';
@@ -71,7 +114,12 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
 
       if (mode === 'signup') {
         endpoint = '/api/auth/signup';
-        payload = { fullName: fullName.trim(), businessName: businessName.trim(), email: normalizedEmail, password };
+        payload = {
+          fullName: trimmedName,
+          businessName: trimmedBusiness,
+          email: normalizedEmail,
+          password,
+        };
       } else if (mode === 'admin_login') {
         endpoint = '/api/admin/login';
         payload = { email: OWNER_EMAIL, password };
@@ -95,14 +143,16 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
         throw new Error(
           body.error ||
             body.message ||
-            (res.status >= 500
-              ? `Server error (${res.status}) during authentication. Check backend server logs or database configuration.`
-              : `Authentication failed (HTTP ${res.status}). Please verify your credentials and try again.`)
+            (res.status === 404 || res.status === 405
+              ? `Authentication API (${endpoint}) returned HTTP ${res.status}. Make sure the Node server or Netlify Functions backend is deployed.`
+              : res.status >= 500
+                ? `Server error (${res.status}) during authentication. Check backend server logs or database configuration.`
+                : `Authentication failed (HTTP ${res.status}). Please verify your credentials and try again.`)
         );
       }
       onAuthenticated(body.token, body.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in.');
+      setError(err instanceof Error ? err.message : 'Unable to reach the server. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -111,6 +161,13 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-6">
       <div className="w-full max-w-md space-y-4">
+        {sessionNotice && (
+          <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{sessionNotice}</span>
+          </div>
+        )}
+
         {statusError && (
           <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2 min-w-0">
@@ -264,7 +321,7 @@ export const StudioAuthGate: React.FC<StudioAuthGateProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+          <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
             {mode === 'signup' && (
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">

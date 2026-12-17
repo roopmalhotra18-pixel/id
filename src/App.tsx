@@ -38,6 +38,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [platformStatus, setPlatformStatus] = useState<PlatformPublicStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   const loadPlatformStatus = useCallback(() => {
     const controller = new AbortController();
@@ -84,6 +85,7 @@ export default function App() {
     const tok = authToken;
     setAuthToken(null);
     setCurrentUser(null);
+    setSessionNotice(null);
     if (tok) {
       try {
         await fetch('/api/auth/logout', {
@@ -100,6 +102,9 @@ export default function App() {
   const handleSessionExpired = useCallback(() => {
     setAuthToken(null);
     setCurrentUser(null);
+    setSessionNotice(
+      'Your session could not be verified (401). Please sign in again—if you host on Netlify or serverless, ensure DATABASE_URL and SESSION_SECRET are configured.'
+    );
     loadPlatformStatus();
   }, [loadPlatformStatus]);
 
@@ -121,8 +126,10 @@ export default function App() {
       <StudioAuthGate
         status={platformStatus}
         statusError={statusError}
+        sessionNotice={sessionNotice}
         onRetryStatus={loadPlatformStatus}
         onAuthenticated={(token, user) => {
+          setSessionNotice(null);
           setAuthToken(token);
           setCurrentUser(user);
         }}

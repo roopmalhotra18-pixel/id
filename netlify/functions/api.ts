@@ -1,8 +1,9 @@
 import serverless from 'serverless-http';
-import { flushDatabasePersistence } from '../../src/db/database';
+import { flushDatabasePersistence, refreshDatabasePersistence } from '../../src/db/database';
 import { createApiApp } from '../../src/server/app';
 
 let cachedHandler: ReturnType<typeof serverless> | null = null;
+let coldStart = true;
 
 async function getHandler() {
   if (!cachedHandler) {
@@ -15,6 +16,11 @@ async function getHandler() {
 export async function handler(event: object, context: object = {}) {
   try {
     const fn = await getHandler();
+    if (coldStart) {
+      coldStart = false;
+    } else {
+      await refreshDatabasePersistence();
+    }
     const response = (await fn(event, context)) as {
       statusCode?: number;
       headers?: Record<string, string | number | boolean>;

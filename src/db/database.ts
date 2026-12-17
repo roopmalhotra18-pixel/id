@@ -37,7 +37,7 @@ import {
   UserRole,
   UserStatus,
 } from '../types';
-import { flushCloudSync, initCloudSync, scheduleCloudSync } from './cloudSync';
+import { flushCloudSync, initCloudSync, refreshCloudSync, scheduleCloudSync } from './cloudSync';
 
 const envDbUrl = (process.env.DATABASE_URL || '').trim();
 const envDataDir = (process.env.DATA_DIR || '').trim();
@@ -78,6 +78,10 @@ export async function initDatabasePersistence(): Promise<void> {
 
 export async function flushDatabasePersistence(): Promise<void> {
   await flushCloudSync();
+}
+
+export async function refreshDatabasePersistence(): Promise<void> {
+  await refreshCloudSync();
 }
 
 sqlite.exec(`

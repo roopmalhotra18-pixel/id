@@ -537,3 +537,13 @@ async function drainCloudSync(): Promise<void> {
   }
 }
 
+export async function refreshCloudSync(): Promise<void> {
+  if (!localDbRef || activeEngine === 'sqlite') return;
+  await flushCloudSync();
+  if (activeEngine === 'postgres' && pgPool) {
+    await hydrateLocalFromPostgres(localDbRef, pgPool);
+  } else if (activeEngine === 'libsql' && libsqlClient) {
+    await hydrateLocalFromLibsql(localDbRef, libsqlClient);
+  }
+}
+

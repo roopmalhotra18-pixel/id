@@ -403,49 +403,61 @@ export async function createApiApp(): Promise<express.Express> {
   });
 
   app.post('/api/auth/signup', (req, res) => {
-    const settings = getPlatformSettings();
-    if (!settings.allowPublicSignup) {
-      res.status(403).json({ error: 'Public registration is currently closed by the administrator.' });
-      return;
-    }
+    try {
+      const rawBody =
+        typeof req.body === 'string'
+          ? (JSON.parse(req.body || '{}') as Record<string, unknown>)
+          : ((req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>);
 
-    const fullName = cleanStr(req.body?.fullName, 80);
-    const businessName = cleanStr(req.body?.businessName, 100) || `${fullName}'s Workspace`;
-    const email = cleanEmail(req.body?.email);
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const settings = getPlatformSettings();
+      if (!settings.allowPublicSignup) {
+        res.status(403).json({ error: 'Public registration is currently closed by the administrator.' });
+        return;
+      }
 
-    if (fullName.length < 2) {
-      res.status(400).json({ error: 'Full name must be at least 2 characters.' });
-      return;
-    }
-    if (!isValidEmail(email)) {
-      res.status(400).json({ error: 'Please enter a valid email address.' });
-      return;
-    }
-    if (isAuthorizedOwnerEmail(email)) {
-      res.status(403).json({
-        error: 'This email is reserved for the site owner. Use the Owner Admin Console to claim or sign in.',
+      const fullName = cleanStr(rawBody.fullName, 80);
+      const businessName = cleanStr(rawBody.businessName, 100) || `${fullName}'s Workspace`;
+      const email = cleanEmail(rawBody.email);
+      const password = typeof rawBody.password === 'string' ? rawBody.password : '';
+
+      if (fullName.length < 2) {
+        res.status(400).json({ error: 'Full name must be at least 2 characters.' });
+        return;
+      }
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      if (isAuthorizedOwnerEmail(email)) {
+        res.status(403).json({
+          error: 'This email is reserved for the site owner. Use the Owner Admin Console to claim or sign in.',
+        });
+        return;
+      }
+      if (password.length < 8 || password.length > 72) {
+        res.status(400).json({ error: 'Password must be between 8 and 72 characters.' });
+        return;
+      }
+      if (getUserByEmail(email)) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+
+      const user = createUserAccount({
+        email,
+        fullName,
+        businessName,
+        password,
+        role: 'user',
       });
-      return;
+      const token = signToken(user);
+      res.status(201).json({ token, user });
+    } catch (err) {
+      console.error('Signup error:', err instanceof Error ? err.message : String(err));
+      res.status(500).json({
+        error: 'Unable to create account right now. Please try again or contact support (6264514281).',
+      });
     }
-    if (password.length < 8 || password.length > 72) {
-      res.status(400).json({ error: 'Password must be between 8 and 72 characters.' });
-      return;
-    }
-    if (getUserByEmail(email)) {
-      res.status(409).json({ error: 'An account with this email already exists.' });
-      return;
-    }
-
-    const user = createUserAccount({
-      email,
-      fullName,
-      businessName,
-      password,
-      role: 'user',
-    });
-    const token = signToken(user);
-    res.status(201).json({ token, user });
   });
 
   app.post('/api/auth/login', (req, res) => {
